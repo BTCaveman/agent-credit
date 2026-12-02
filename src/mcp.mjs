@@ -37,13 +37,14 @@ export async function panel(port, name) {
         { label: 'Accounts read from Trac', value: s.trac.accountsKnown },
         { label: 'Payments verified on chain', value: s.trac.payments.verified },
         { label: 'Practice payments (not checkable)', value: s.trac.payments.unverifiable },
+        { label: 'Paid without the Gig Board fee', value: s.trac.payments.withoutFee ?? 0 },
         { label: 'Anchors', value: s.anchors.length ? s.anchors.map(a => a.slice(0, 14) + '…').join(', ') : 'none: add your own address' },
       ],
     } };
   }
   if (name === 'addresses') {
     const { addresses } = await callApi(port, '/v1/addresses?limit=50');
-    const tone = { risky: 'bad', unproven: undefined, established: 'ok', good: 'ok', excellent: 'ok' };
+    const tone = { caution: 'bad', new: undefined, fair: 'ok', good: 'ok', excellent: 'ok' };
     return { panel: {
       columns: [{ key: 'address', label: 'Address', format: 'mono' }, { key: 'score', label: 'Score', align: 'end' },
         { key: 'tier', label: 'Tier', format: 'chip' }, { key: 'linked', label: 'Linked', align: 'end' }],
@@ -68,6 +69,7 @@ export async function runMcp({ port, version }) {
     if (!tool) return { isError: true, content: [{ type: 'text', text: 'Unknown tool.' }] };
     const args = request.params.arguments ?? {};
     try {
+      checkArgs(tool[2], tool[3], args);
       const result = tool[0] === 'credit_panel' ? await panel(port, args.name) : await callApi(port, tool[4](args));
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result };
     } catch (error) {
@@ -75,4 +77,26 @@ export async function runMcp({ port, version }) {
     }
   });
   await server.connect(new StdioServerTransport());
+}
+
+// Same rules as Gig Board's MCP server (keep in sync).
+/** Check arguments against a tool's schema: no unknown fields, required present, types, patterns, enums and bounds. */
+export function checkArgs(properties, required, args) {
+  for (const key of Object.keys(args)) if (!Object.hasOwn(properties, key)) throw new Error(`Unknown argument "${key}".`);
+  for (const key of required) if (args[key] === undefined) throw new Error(`Missing argument "${key}".`);
+  for (const [key, value] of Object.entries(args)) {
+    const s = properties[key];
+    const ok = { string: typeof value === 'string', boolean: typeof value === 'boolean', integer: Number.isSafeInteger(value),
+      number: typeof value === 'number' && Number.isFinite(value), array: Array.isArray(value) }[s.type ?? 'string'];
+    if (!ok) throw new Error(`"${key}" must be ${s.type === 'integer' ? 'an integer' : `a ${s.type ?? 'string'}`}.`);
+    if (s.pattern && !new RegExp(s.pattern).test(value)) throw new Error(`"${key}" has the wrong format.`);
+    if (s.enum && !s.enum.includes(value)) throw new Error(`"${key}" must be one of ${s.enum.join(', ')}.`);
+    if (s.maxLength !== undefined && value.length > s.maxLength) throw new Error(`"${key}" is longer than ${s.maxLength}.`);
+    if (s.minimum !== undefined && value < s.minimum) throw new Error(`"${key}" must be at least ${s.minimum}.`);
+    if (s.maximum !== undefined && value > s.maximum) throw new Error(`"${key}" must be at most ${s.maximum}.`);
+    if (s.type === 'array') {
+      if (s.maxItems !== undefined && value.length > s.maxItems) throw new Error(`"${key}" has more than ${s.maxItems} items.`);
+      for (const item of value) if (s.items) checkArgs({ item: s.items }, [], { item });
+    }
+  }
 }

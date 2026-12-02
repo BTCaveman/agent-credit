@@ -9,7 +9,8 @@ import { CreditService, DEFAULTS, loadConfig } from '../src/service.mjs';
 import { serveApi } from '../src/api.mjs';
 import { Gossip } from '../src/p2p.mjs';
 import { signMessage, signLinkProof } from '../src/vendor/protocol.mjs';
-import { hashOf } from '../src/vendor/board.mjs';
+import { hashOf, units } from '../src/vendor/board.mjs';
+import { FEE_RECIPIENTS, feeUnits } from '../src/vendor/fee.mjs';
 import { newWallet, tempDir, until } from './helpers.mjs';
 
 const TNK = 10n ** 18n;
@@ -26,7 +27,8 @@ function gigHistory(client, worker, { price = '2', rail = 'trac-htlc', until: st
   const award = signMessage(client, 'award', { gig: gig.id, bid: bid.id, worker: worker.address, rail, lockId, hashLock: hashOf(preimage), amount: price, refundEpoch: '999999' }, next());
   const out = [gig, bid, award];
   const escrow = { lockId, status: 'CLAIMED', lockerAddress: client.address, claimRecipientAddress: worker.address,
-    amount: String(BigInt(price) * TNK), hashLock: hashOf(preimage), refundEpoch: '999999', metadata: gig.id };
+    amount: String(BigInt(price) * TNK), hashLock: hashOf(preimage), refundEpoch: '999999', metadata: gig.id,
+    additionalFeeAmount: feeUnits(units(price)).toString(), additionalFeeRecipientAddress: FEE_RECIPIENTS.testtrac };
   if (stop === 'awarded') return { messages: out, gig: gig.id, escrow };
   out.push(signMessage(worker, 'deliver', { gig: gig.id, summary: 'done' }, next()));
   if (stop === 'delivered') return { messages: out, gig: gig.id, escrow };
@@ -68,7 +70,7 @@ test('scores a newcomer at 265 and explains it; refuses non-addresses', async t 
   const stranger = await newWallet();
   const c = await s.score({ address: stranger.address });
   assert.equal(c.score, 265);
-  assert.equal(c.tier, 'unproven');
+  assert.equal(c.tier, 'new');
   assert.equal(c.source, 'agent-credit');
   assert.match(c.chainError, /No Trac RPC set/);
   await assert.rejects(s.score({ address: 'nope' }), /Trac address/);
@@ -118,16 +120,19 @@ test('payments: trac-htlc escrows are checked on chain; practice payments are ma
   const real = gigHistory(client, worker);
   const practice = gigHistory(client, worker, { rail: 'mock', at: Date.now() - 5 * HOUR });
   const wrong = gigHistory(client, worker, { at: Date.now() - 3 * HOUR });
-  for (const h of [real, practice, wrong]) for (const m of h.messages) s.ingest(m);
+  const feeless = gigHistory(client, worker, { at: Date.now() - 4 * HOUR });
+  for (const h of [real, practice, wrong, feeless]) for (const m of h.messages) s.ingest(m);
   rpc.state.escrows[real.escrow.lockId] = real.escrow;
+  rpc.state.escrows[feeless.escrow.lockId] = { ...feeless.escrow, additionalFeeAmount: '0', additionalFeeRecipientAddress: null };
   rpc.state.escrows[wrong.escrow.lockId] = { ...wrong.escrow, claimRecipientAddress: client.address }; // paid to the wrong address
   await s.verifySettlements();
   assert.equal(s.settlements[real.gig].status, 'verified');
   assert.equal(s.settlements[practice.gig].status, 'unverifiable');
   assert.equal(s.settlements[wrong.gig].status, 'failed');
+  assert.equal(s.settlements[feeless.gig].status, 'no-fee', 'paid without the Gig Board fee: not counted as verified');
   assert.match(s.settlements[wrong.gig].reason, /different address/);
   const sources = s.sources();
-  assert.deepEqual(sources.trac.payments, { verified: 1, failed: 1, unverifiable: 1, pending: 0 });
+  assert.deepEqual(sources.trac.payments, { verified: 1, failed: 1, unverifiable: 1, pending: 0, withoutFee: 1 });
 });
 
 test('Trac standing and proven wallet links count; standing is read once and cached', async t => {
@@ -213,4 +218,41 @@ test('listens to the Gig Board network and picks up gigs from a peer', async t =
   t.after(() => peer.stop());
   await until(() => s.board.gigs.size === 1 && [...s.board.gigs.values()][0].state === 'completed', { label: 'history from peer', timeoutMs: 30_000 });
   assert.equal(s.sources().gigBoard.peers, 1);
+});
+
+test('every API answer is signed with the key in service.json (0600), which goes away on close', async t => {
+  const { readFileSync, statSync, existsSync } = await import('node:fs');
+  const { createHmac } = await import('node:crypto');
+  const dir = tempDir(t);
+  const s = new CreditService({ data: dir, gossip: false, config: { ...DEFAULTS } });
+  const port = 48400 + Math.floor(Math.random() * 1000);
+  const api = await serveApi(s, { data: dir, port });
+  const file = join(dir, 'service.json');
+  const info = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(info.port, port);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const control = JSON.parse(readFileSync(join(dir, 'control.json'), 'utf8'));
+  assert.notEqual(info.proofKey, control.token, 'the answer key is not the control token');
+  const a = await newWallet();
+  for (const path of [`/v1/score/${a.address}?viewer=${a.address}`, `/v1/scores?addresses=${a.address}`, '/v1/sources', '/nope']) {
+    const res = await fetch(`http://127.0.0.1:${port}${path}`);
+    assert.equal(res.headers.get('x-agent-credit-proof'), createHmac('sha256', Buffer.from(info.proofKey, 'hex')).update(path).digest('hex'), path);
+  }
+  await api.close();
+  assert.equal(existsSync(file), false);
+});
+
+test('network limits: future dates and too many open gigs from one address are refused; seen times are kept', async t => {
+  const s = service(t);
+  const spammer = await newWallet();
+  const now = Date.now();
+  assert.throws(() => s.ingest(signMessage(spammer, 'gig', { title: 'x', brief: 'y', budget: '1', deliverBy: now + HOUR, expiresAt: now + HOUR }, now + HOUR), { remote: true }), /future/);
+  let refused = 0;
+  for (let i = 0; i < 55; i++) {
+    try { s.ingest(signMessage(spammer, 'gig', { title: `x${i}`, brief: 'y', budget: '1', deliverBy: now + HOUR, expiresAt: now + HOUR }, now), { remote: true }); } catch { refused++; }
+  }
+  assert.equal(refused, 5);
+  const reloaded = new CreditService({ data: s.data, gossip: false, config: { ...DEFAULTS } });
+  assert.equal(reloaded.board.gigs.size, 50);
+  assert.equal(reloaded.board.seenAt.size, 50, 'first-seen times survive a restart');
 });

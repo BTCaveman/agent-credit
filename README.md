@@ -20,9 +20,33 @@ Board read the same scores from a local API.
 | Trac standing | up to +100 | Whitelisted +40, validator +40, stake up to +20 (full at 10 TNK) |
 
 - Each completed gig counts by how trusted the other side is (10% when not at all), whether its payment was verified
-  on the Trac Network (30% when not) and how recent it is (half weight after a year).
+  on the Trac Network (30% when not) and how recent it is (half weight after a year). A payment counts as verified
+  when the escrow paid the awarded worker the awarded amount for that gig and carried Gig Board's 0.25% fee; one paid
+  without the fee is shown as `no-fee` and counts as unverified.
+- A client who signed awards locking different escrows for the same gig gets a mark against them, like unpaid work.
 - Trust halves per hop, up to 4 hops. Nobody can vouch for themselves. No trusted counterparty and no Trac
   whitelisting means a cap of 549. A new address starts at 265.
+- A lost dispute (decided by an arbiter named when hiring) counts against the losing side, as much as the viewer
+  trusts the arbiter.
+
+### Can it be gamed?
+
+Scores are built so that what someone says about themselves cannot raise them:
+
+| Trick | Why it does not work |
+|---|---|
+| A ring of fake wallets doing gigs with each other | Trust starts at you and your anchors and halves per hop; a ring nobody trusted deals with stays capped at 549 ("new"). |
+| Claiming payments that never happened | A payment counts fully only when the escrow on the Trac Network paid that worker, that amount, for that gig, with the fee. Anything else counts 30%. |
+| Claiming someone else's validator or whitelisted wallet | Linking a wallet needs a proof signed by that wallet's key, and a wallet links to one board address only. |
+| Backdating a history to look older | Age counts from when this node first saw the record. |
+| Backdating a late delivery | A delivery first seen more than 2 hours after its date, while this node was online the whole time, counts as late. |
+| A made-up arbiter ruling against an honest worker | A ruling weighs only as much as you trust the arbiter. |
+| Taking back a hire with a backdated withdraw, or hiring twice | A signed award cannot be withdrawn; two awards with different escrows mark the client. |
+| Flooding the board | Messages are capped per gig, per address and per minute; nothing dated in the future is kept. |
+| Another program posing as Agent Credit on its port | Every answer is signed with a key in `service.json` (0600) that Gig Board checks. |
+
+What remains: identities are free, so one real gig with a trusted address can connect a ring (trust still halves per
+hop), and a node that was offline cannot tell when a delivery really arrived.
 
 ## Local API (read-only, 127.0.0.1 only)
 
@@ -98,13 +122,25 @@ Security:
 - A strict content security policy blocks inline and outside scripts.
 - Peer data is always shown as text, never run as HTML.
 
+## Security
+
+- Read-only: Agent Credit holds no wallet and never signs or sends a transaction.
+- The local API listens on 127.0.0.1 only, refuses foreign Host headers (DNS rebinding) and sends no CORS headers.
+  Shutdown and dashboard sign-in need the token in `control.json` (0600). Every answer carries
+  `x-agent-credit-proof`, an HMAC-SHA256 of the request path and query with a separate key in `service.json` (0600),
+  so local apps can tell the real Agent Credit from an impostor.
+- Every Gig Board message is signature-checked before it is stored, under the same limits as Gig Board (8 KB a
+  message, 1000 per gig, 50 open gigs and 20 link messages per address, 2000 waiting for unknown gigs, nothing dated
+  more than 10 minutes ahead). Gigs that closed without an award over 30 days ago are dropped on start.
+- MCP tools check their arguments against their schemas.
+
 ## Limitations
 
 - **Starts empty.** On a new board nobody is connected to the viewer, so most addresses are unproven.
 - **Practice payments** (Gig Board's mock rail) cannot be verified from outside and count little.
 - **One real gig with a trusted address can connect a ring of fake wallets**, though trust halves with every hop.
 - **Rejected-then-unpaid work counts half against a client**: there is no dispute process yet.
-- The Gig Board protocol code in `src/vendor/` is copied from Gig Board and must be kept in sync.
+- The Gig Board protocol and fee code in `src/vendor/` is copied from Gig Board and must be kept in sync.
 
 ## License
 

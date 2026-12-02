@@ -6,22 +6,22 @@ import {
 
 // ---------- words ----------
 const isAddress = a => /^[a-z0-9]{10,140}$/.test(a ?? '');
-const TIER_ORDER = ['excellent', 'good', 'established', 'unproven', 'risky'];
+const TIER_ORDER = ['excellent', 'good', 'fair', 'new', 'caution'];
 const TIER = {
   excellent: { label: 'Excellent', blurb: 'A long, reliable record, backed by people you trust.' },
   good: { label: 'Good', blurb: 'Reliable, with history that others vouch for.' },
-  established: { label: 'Fair', blurb: 'Some good history. Still building trust.' },
-  unproven: { label: 'New', blurb: 'Not enough history yet to judge either way.' },
-  risky: { label: 'Caution', blurb: 'Missed deadlines or unpaid work on record.' },
+  fair: { label: 'Fair', blurb: 'Some good history. Still building trust.' },
+  new: { label: 'New', blurb: 'Not enough history yet to judge either way.' },
+  caution: { label: 'Caution', blurb: 'Missed deadlines or unpaid work on record.' },
 };
-const BANDS = [['risky', 0, 250], ['unproven', 250, 550], ['established', 550, 700], ['good', 700, 850], ['excellent', 850, 1000]];
+const BANDS = [['caution', 0, 250], ['new', 250, 550], ['fair', 550, 700], ['good', 700, 850], ['excellent', 850, 1000]];
 const PALETTES = {
-  calm: { excellent: '#2f7d5b', good: '#5a9a6e', established: '#3f7fa6', unproven: '#a07a32', risky: '#b4483c' },
-  colorblind: { excellent: '#0072b2', good: '#56b4e9', established: '#009e73', unproven: '#e69f00', risky: '#d55e00' },
+  calm: { excellent: '#2f7d5b', good: '#5a9a6e', fair: '#3f7fa6', new: '#a07a32', caution: '#b4483c' },
+  colorblind: { excellent: '#0072b2', good: '#56b4e9', fair: '#009e73', new: '#e69f00', caution: '#d55e00' },
   accent: null,
 };
 const FACTORS = [
-  ['reliability', 'Finishes what they start', 'Gigs completed, compared with missed deadlines and work left unpaid.'],
+  ['reliability', 'Finishes what they start', 'Gigs completed, compared with missed deadlines, work left unpaid, conflicting payments and disputes lost before arbiters you trust.'],
   ['quality', 'Ratings from others', 'Stars given by the people they worked with.'],
   ['volume', 'Paid work', 'How much paid work they have done, up to 100 TNK.'],
   ['tenure', 'Time on the board', 'How long ago their first gig was finished. Full after 6 months.'],
@@ -119,7 +119,8 @@ function readFactors(s) {
   const noHistory = !c.completed;
   const days = Math.round((f.tenure ?? 0) * 180);
   const detail = {
-    reliability: noHistory ? 'No finished gigs yet.' : `${c.completed} finished · ${c.missed} missed deadline${c.missed === 1 ? '' : 's'} · ${c.unpaid} left unpaid`,
+    reliability: noHistory ? 'No finished gigs yet.' : `${c.completed} finished · ${c.missed} missed deadline${c.missed === 1 ? '' : 's'} · ${c.unpaid} left unpaid` +
+      (c.disputesLost ? ` · ${c.disputesLost} dispute${c.disputesLost === 1 ? '' : 's'} lost` : '') + (c.conflicting ? ` · ${c.conflicting} conflicting payment${c.conflicting === 1 ? '' : 's'}` : ''),
     quality: noHistory ? 'No reviews yet.' : 'Based on the stars from finished gigs.',
     volume: noHistory ? 'No paid work yet.' : `${c.verified} of ${c.completed} payment${c.completed === 1 ? '' : 's'} confirmed on the Trac Network.`,
     tenure: noHistory ? 'Starts when the first gig is finished.' : (f.tenure >= 1 ? 'Six months or more.' : days < 1 ? 'Less than a day so far.' : `About ${days} day${days === 1 ? '' : 's'} so far.`),
@@ -214,7 +215,9 @@ function personPage(page, address) {
       h('div', { class: 'cols' },
         section('Their record', h('div', { class: 'tiles' },
           tile(c.completed, 'gigs finished'), tile(c.verified, 'payments confirmed'), tile(c.missed, 'deadlines missed', c.missed ? 'bad' : ''),
-          tile(c.unpaid, 'left unpaid', c.unpaid ? 'bad' : ''), tile(c.counterparties, 'people worked with'), tile(c.trustedCounterparties, 'trusted by you')), { cls: 'span-7' }),
+          tile(c.unpaid, 'left unpaid', c.unpaid ? 'bad' : ''), c.disputesLost ? tile(c.disputesLost, 'disputes lost', 'bad') : null,
+          c.conflicting ? tile(c.conflicting, 'conflicting payments', 'bad') : null,
+          tile(c.counterparties, 'people worked with'), tile(c.trustedCounterparties, 'trusted by you')), { cls: 'span-7' }),
         section('Trac Network', tracText(st, s.chainError), { cls: 'span-5' })),
       s.linkedWallets?.length ? section('Linked wallets', h('div', { class: 'stack' }, s.linkedWallets.map(a => person(a))),
         { sub: 'Wallets they proved they own. Their Trac standing counts here too.' }) : null,
@@ -256,11 +259,12 @@ function tracText(st, error) {
     h('p', { class: 'muted small' }, 'Checked ', fmt.time(st.checkedAt), '.'));
 }
 const phaseWord = p => {
-  const map = { open: 'Taking offers', awarded: 'In progress', delivered: 'Waiting for review', rejected: 'Sent back', completed: 'Done', withdrawn: 'Withdrawn', expired: 'Expired' };
+  const map = { open: 'Taking offers', awarded: 'In progress', delivered: 'Waiting for review', rejected: 'Sent back', completed: 'Done', withdrawn: 'Withdrawn', expired: 'Expired',
+    disputed: 'In dispute', refused: 'Ruled for the client' };
   const base = p.replace(/-overdue$/, '');
   return (map[base] ?? base) + (p.endsWith('-overdue') ? ' (late)' : '');
 };
-const paymentWord = p => ({ verified: 'Confirmed', failed: 'Not found', unverifiable: 'Practice money', pending: 'Checking…' })[p] ?? null;
+const paymentWord = p => ({ verified: 'Confirmed', failed: 'Not found', unverifiable: 'Practice money', pending: 'Checking…', 'no-fee': 'Paid without the Gig Board fee' })[p] ?? null;
 
 // ---------- pages ----------
 async function homePage(page) {

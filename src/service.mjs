@@ -4,18 +4,17 @@
 // Everything it serves is read-only. It holds no wallet and never moves money.
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Board, units } from './vendor/board.mjs';
+import { Board, units, admit, keepMessages } from './vendor/board.mjs';
+import { Uptime } from './uptime.mjs';
 import { verifyMessage, isAddress } from './vendor/protocol.mjs';
 import { Gossip } from './p2p.mjs';
 import { Chain } from './chain.mjs';
 import { CreditModel, STANDING } from './credit.mjs';
+import { feeProblems } from './vendor/fee.mjs';
 
 const HOUR = 3_600_000;
-const MAX_FUTURE_MS = 10 * 60_000;
-const MAX_MESSAGES_PER_GIG = 1000;
-const MAX_LINKS_PER_AUTHOR = 20;
 const SETTLEMENT_RECHECK_MS = 6 * HOUR;
-const SETTLEMENT_FINAL = new Set(['verified', 'failed']);
+const SETTLEMENT_FINAL = new Set(['verified', 'failed', 'no-fee']);
 const CHAIN_TTL_MS = 6 * HOUR;
 const CHAIN_ERROR_TTL_MS = 30 * 60_000;
 const VERIFIABLE_RAIL = 'trac-htlc'; // practice (mock) payments live in a local file and cannot be checked from outside
@@ -70,6 +69,9 @@ export class CreditService {
     this.fetchImpl = fetchImpl;
     this.board = new Board();
     this.messagesFile = join(data, 'messages.jsonl');
+    this.seenFile = join(data, 'seen.jsonl'); // first-seen time of messages from the network (catches backdating)
+    this.uptime = new Uptime(join(data, 'uptime.json'));
+    this.board.witness = (from, to) => this.uptime.covers(from, to);
     this.settlementsFile = join(data, 'settlements.json');
     this.chainFile = join(data, 'chain.json');
     this.settlements = readJson(this.settlementsFile, {});
@@ -85,9 +87,22 @@ export class CreditService {
 
   #load() {
     if (!existsSync(this.messagesFile)) return;
+    const seen = new Map();
+    if (existsSync(this.seenFile)) {
+      for (const line of readFileSync(this.seenFile, 'utf8').split('\n')) {
+        try { const { id, s } = JSON.parse(line); if (typeof id === 'string' && Number.isFinite(s)) seen.set(id, s); } catch {}
+      }
+    }
+    const loaded = [];
     for (const line of readFileSync(this.messagesFile, 'utf8').split('\n')) {
       if (!line) continue;
-      try { this.board.add(verifyMessage(JSON.parse(line))); } catch {}
+      try { loaded.push(verifyMessage(JSON.parse(line))); } catch {}
+    }
+    const messages = keepMessages(loaded); // drop long-closed unawarded gigs and stale orphans
+    for (const m of messages) this.board.add(m, { seenAt: seen.get(m.id) });
+    if (messages.length < loaded.length) {
+      writeFileSync(this.messagesFile + '.tmp', messages.map(m => JSON.stringify(m) + '\n').join(''), { mode: 0o600 });
+      renameSync(this.messagesFile + '.tmp', this.messagesFile);
     }
   }
 
@@ -107,29 +122,28 @@ export class CreditService {
     this.timer = setInterval(background, 5 * 60_000);
     this.timer.unref?.();
     background();
+    const beat = () => this.uptime.beat(this.gossips.reduce((n, g) => n + g.peerCount, 0) > 0);
+    this.uptimeTimer = setInterval(beat, 60_000);
+    this.uptimeTimer.unref?.();
+    beat();
     return this;
   }
 
   async stop() {
     clearInterval(this.timer);
+    clearInterval(this.uptimeTimer);
     await Promise.all(this.gossips.map(g => g.stop().catch(() => {})));
   }
 
   /** Verify and store a Gig Board message. */
   ingest(raw, { remote = false } = {}) {
     const message = verifyMessage(raw);
-    if (remote) {
-      if (message.at > Date.now() + MAX_FUTURE_MS) throw new Error('Message is dated in the future.');
-      if (message.type === 'link') {
-        if (this.board.linkMessages.filter(m => m.author === message.author).length >= MAX_LINKS_PER_AUTHOR) throw new Error('Too many link messages.');
-      } else {
-        const gigId = message.type === 'gig' ? message.id : message.body.gig;
-        if ((this.board.byGig.get(gigId)?.size ?? 0) >= MAX_MESSAGES_PER_GIG) throw new Error('Too many messages for this gig.');
-      }
-    }
-    const added = this.board.add(message);
+    if (remote && !this.board.has(message.id)) admit(this.board, message);
+    const seenAt = remote ? Date.now() : undefined;
+    const added = this.board.add(message, { seenAt });
     if (added) {
       appendFileSync(this.messagesFile, JSON.stringify(message) + '\n', { mode: 0o600 });
+      if (seenAt !== undefined) appendFileSync(this.seenFile, JSON.stringify({ id: message.id, s: seenAt }) + '\n', { mode: 0o600 });
       this.version++;
     }
     return { added, message };
@@ -193,7 +207,11 @@ export class CreditService {
             const problems = onChain ? escrowMismatches(g, onChain) : [];
             if (!onChain) record = { status: 'missing', reason: 'No escrow with this lock ID on the Trac Network.' };
             else if (problems.length) record = { status: 'failed', reason: problems.join(' ') };
-            else if (onChain.status === 'CLAIMED') record = { status: 'verified' };
+            else if (onChain.status === 'CLAIMED') {
+              // Gig Board's 0.25% fee rides in the escrow. Paid without it: real payment, but not counted as verified.
+              const fee = feeProblems(onChain, units(g.award.amount), g.client);
+              record = fee.length ? { status: 'no-fee', reason: fee.join(' ') } : { status: 'verified' };
+            }
             else if (onChain.status === 'REFUNDED') record = { status: 'failed', reason: 'The escrow was refunded to the client, not paid.' };
             else record = { status: 'pending', reason: `Escrow is ${onChain.status}.` };
           } catch (error) {
@@ -277,8 +295,9 @@ export class CreditService {
     if (!isAddress(address)) throw new Error('Pass a Trac address.');
     return this.board.list({ involving: address, limit: Math.min(500, Math.max(1, Number(limit) || 100)) }).map(g => ({
       id: g.id, title: g.title, phase: g.phase, client: g.client, worker: g.award?.worker ?? null,
-      role: g.client === address ? 'client' : g.award?.worker === address ? 'worker' : 'bidder',
-      amountTnk: g.award?.amount ?? null, budgetTnk: g.budget, postedAt: g.postedAt, deliverBy: g.deliverBy,
+      role: g.client === address ? 'client' : g.award?.worker === address ? 'worker' : g.award?.arbiter === address ? 'arbiter' : 'bidder',
+      amountTnk: g.award?.amount ?? null, budgetTnk: g.budget, postedAt: g.postedAt, deliverBy: g.dueBy ?? g.deliverBy,
+      arbiter: g.award?.arbiter ?? null, ruling: g.ruling?.decision ?? null,
       payment: this.settlements[g.id]?.status ?? null,
       ratings: (g.reviews ?? []).map(r => ({ author: r.author, rating: r.rating, text: r.text ?? null })),
     }));
@@ -335,6 +354,7 @@ export class CreditService {
           failed: settled.filter(s => s.status === 'failed').length,
           unverifiable: settled.filter(s => s.status === 'unverifiable').length,
           pending: settled.filter(s => ['pending', 'missing', 'error'].includes(s.status)).length,
+          withoutFee: settled.filter(s => s.status === 'no-fee').length,
         },
       },
       anchors: this.config.anchors, trustTracWhitelisted: this.config.trustTracWhitelisted !== false,

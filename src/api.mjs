@@ -8,20 +8,29 @@
 // this user can read.
 // Requests whose Host header is not this loopback address are refused, so a web page cannot read scores through
 // DNS rebinding. No CORS headers are sent, so browsers cannot read responses cross-origin either.
+// Every answer carries x-agent-credit-proof: HMAC-SHA256 of the request path with a key kept in service.json (0600,
+// separate from the control token). Gig Board checks it, so another program that grabs this port while Agent Credit
+// is off cannot pass off its own scores.
 import { createServer } from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeJsonPrivate } from './service.mjs';
 
 const controlFile = data => join(data, 'control.json');
+const serviceFile = data => join(data, 'service.json');
+
+/** Proof for an answer to `path` (request path with its query, as sent). */
+export const answerProof = (keyHex, path) => createHmac('sha256', Buffer.from(keyHex, 'hex')).update(path).digest('hex');
 
 export async function serveApi(service, { data, port, onShutdown, onTicket }) {
   const token = randomBytes(32).toString('base64url');
+  const proofKey = randomBytes(32).toString('hex');
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const server = createServer(async (req, res) => {
     const reply = (status, body) => {
-      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+        'x-agent-credit-proof': answerProof(proofKey, req.url ?? '/') });
       res.end(JSON.stringify(body));
     };
     if (!allowedHosts.has(req.headers.host ?? '')) return reply(403, { error: 'Forbidden host.' });
@@ -60,10 +69,12 @@ export async function serveApi(service, { data, port, onShutdown, onTicket }) {
     server.listen(port, '127.0.0.1', resolve);
   });
   writeJsonPrivate(controlFile(data), { pid: process.pid, port, token });
+  writeJsonPrivate(serviceFile(data), { pid: process.pid, port, proofKey });
   return {
     port,
     close: () => new Promise(resolve => {
       try { rmSync(controlFile(data)); } catch {}
+      try { rmSync(serviceFile(data)); } catch {}
       server.close(() => resolve());
       server.closeAllConnections?.();
     }),

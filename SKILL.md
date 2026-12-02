@@ -18,7 +18,7 @@ Reliability 35%, ratings 15%, paid volume 15%, age 10%, trust network 25%, plus 
 (whitelisted +40, validator +40, stake up to +20). Trust starts at the **viewer** and the configured **anchors** and
 halves at every hop along completed gigs; Trac-whitelisted identities start with half trust. Nobody can vouch for
 themselves. An address with no trusted counterparty and no Trac whitelisting is capped at 549. A new address starts
-at 265. Tiers: risky (under 250), unproven (250 to 549), established (550 to 699), good (700 to 849), excellent (850+).
+at 265. Tiers: caution (under 250), new (250 to 549), fair (550 to 699), good (700 to 849), excellent (850+); before v0.4 the first three were called risky, unproven and established.
 
 ## Tools (all read-only)
 
