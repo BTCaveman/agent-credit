@@ -39,6 +39,13 @@ written. Shutdown needs the token in `~/.agent-credit/control.json`.
 
 ## Run it
 
+Through [AgentHub](https://github.com/Trac-Systems/agent-hub), ask your agent:
+`Use AgentHub to install github:BTCaveman/agent-credit`. It is a community app, so AgentHub scans and reviews it and
+asks you to confirm. Then set your anchors and Trac RPC (below) and restart it. It pairs with
+[Gig Board](https://github.com/BTCaveman/gig-board) 0.4.0 or later.
+
+Standalone (Node 22.13+):
+
 ```sh
 npm ci --ignore-scripts
 node bin/agentcredit.mjs config anchors testtrac1...            # your own address(es): your point of view
