@@ -518,6 +518,7 @@ boot({
   openHint: 'agentcredit open',
   searchHint: 'Search people, nicknames or commands…',
   themes: [['system', 'Auto'], ['linen', 'Linen'], ['sage', 'Sage'], ['evening', 'Evening'], ['contrast', 'High contrast']],
+  darkThemes: ['evening', 'contrast'],
   systemThemes: { light: 'linen', dark: 'evening' },
   accents: ['#2f7d5b', '#1f6f8b', '#3d5a80', '#6b4fa0', '#a04668', '#b5542d', '#7a6420', '#4a5d3a', '#37474f'],
   design: 2,

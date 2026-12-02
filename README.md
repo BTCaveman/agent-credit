@@ -78,6 +78,7 @@ Score history is saved in `history.json`. A point is recorded when a score chang
 once a day otherwise. It keeps 500 points for each of up to 2,000 addresses.
 
 Personalize it from the **Personalize** page:
+- Light or dark in one click: the ☀/☾ button at the top (or press `d`) remembers your last light and dark theme.
 - Look: themes (Auto, Linen, Sage, Evening, High contrast), accent color, density, typeface, text size,
   corner rounding, motion, and a sidebar with labels or icons only.
 - Layout: rearrange, resize and hide the overview cards (**Customize**, or press `e`).
