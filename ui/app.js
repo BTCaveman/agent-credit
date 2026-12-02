@@ -1,7 +1,7 @@
 // Agent Credit dashboard. Read-only: it shows scores and the evidence behind them.
 import {
   h, clear, api, boot, prefs, setPref, getPref, fmt, addr, alias, chip, card, stat, kv, btn, seg, field, row, bars, gauge, spark, columns,
-  table, widgets, customizeButton, drawer, closeDrawer, modal, toast, copyText, go, nicknameDialog, rerender,
+  table, widgets, customizeButton, normalize, asList, drawer, closeDrawer, modal, toast, copyText, go, nicknameDialog, rerender,
 } from './core.js';
 
 const TIER_ORDER = ['excellent', 'good', 'established', 'unproven', 'risky'];
@@ -63,7 +63,7 @@ function detail(address, s, hist, act) {
         s.capped ? h('div', { class: 'note warn small', text: 'Capped at 549 until a trusted counterparty or Trac whitelisting backs it.' }) : null,
         s.chainError ? h('div', { class: 'note warn small', text: 'Trac data unavailable: ' + s.chainError }) : null)), { cls: 'span-6' }),
     card('Score history', h('div', { class: 'form' }, spark(hist.points, { width: 320, height: 90, color: tierColor(s.tier), min: 0, max: 1000 }),
-      h('div', { class: 'muted small', text: hist.points.length ? `${hist.points.length} point${hist.points.length === 1 ? '' : 's'} since ${new Date(hist.points[0][0]).toLocaleDateString()} · from your anchors' view` : 'Recorded every hour when the score changes.' })), { cls: 'span-6' }));
+      h('div', { class: 'muted small', text: hist.points.length ? `${hist.points.length} point${hist.points.length === 1 ? '' : 's'} since ${new Date(hist.points[0][0]).toLocaleDateString()} · from your anchors' view` : 'Recorded when the score changes, and daily otherwise.' })), { cls: 'span-6' }));
   const factorCard = card('What makes the score', h('div', { class: 'form' },
     bars(FACTORS.map(([k, label]) => ({ label, value: Math.round((s.factors?.[k] ?? 0) * 100), color: 'var(--accent)' })), { max: 100, format: v => v + '%' }),
     h('div', { class: 'muted small', text: 'Points each factor adds (factor × weight × 1000):' }),
@@ -157,10 +157,10 @@ function watchlist(body, list) {
 
 async function addressesPage(page) {
   const o = await overview(true);
-  const f = getPref('filters.addresses', { q: '', tier: 'all', min: 0, watchOnly: false });
+  const f = normalize(getPref('filters.addresses'), { q: '', tier: 'all', min: 0, watchOnly: false });
   const setF = patch => setPref('filters.addresses', { ...f, ...patch });
   const q = h('input', { type: 'search', placeholder: 'Search address or nickname', value: f.q, onchange: e => setF({ q: e.target.value }) });
-  const views = getPref('views.addresses', []);
+  const views = asList(getPref('views.addresses')).filter(v => typeof v.name === 'string');
   page.append(h('div', { class: 'toolbar' }, q,
     seg([['all', 'All'], ...TIER_ORDER.map(t => [t, t])], f.tier, v => setF({ tier: v })),
     h('label', { class: 'toolbar small' }, 'Min score', h('input', { type: 'number', min: 0, max: 1000, step: 50, value: f.min, onchange: e => setF({ min: Number(e.target.value) || 0 }) })),
@@ -192,8 +192,8 @@ async function addressesPage(page) {
 
 function manageViews(kind) {
   const list = h('div', { class: 'list' });
-  const draw = () => clear(list).append(...getPref('views.' + kind, []).map(v => h('div', { class: 'toolbar' }, h('span', { class: 'grow', text: v.name }),
-    btn('Delete', () => { setPref('views.' + kind, getPref('views.' + kind, []).filter(x => x.name !== v.name)); draw(); }, { kind: 'sm danger' }))));
+  const draw = () => clear(list).append(...asList(getPref('views.' + kind)).map(v => h('div', { class: 'toolbar' }, h('span', { class: 'grow', text: v.name }),
+    btn('Delete', () => { setPref('views.' + kind, asList(getPref('views.' + kind)).filter(x => x.name !== v.name)); draw(); }, { kind: 'sm danger' }))));
   draw();
   modal('Saved views', list);
 }

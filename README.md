@@ -71,7 +71,8 @@ A read-only owner dashboard. AgentHub shows it as the app's **Dashboard** tab. S
 - **Viewpoint**: see scores through the eyes of any anchor or address, because trust is personal.
 - **Tier colors**: traffic light, color-blind safe, or shades of your accent color.
 
-Score history is recorded hourly, or when a score changes, in `history.json` (500 points per address).
+Score history is saved in `history.json`. A point is recorded when a score changes (at most every 10 minutes), and
+once a day otherwise. It keeps 500 points for each of up to 2,000 addresses.
 
 Personalize it from the **Personalize** page:
 - Look: themes (Auto, Light, Dark, Midnight, Paper, High contrast), accent color, density, typeface, text size,

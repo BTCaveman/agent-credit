@@ -248,16 +248,17 @@ export class CreditService {
     return model;
   }
 
-  /** Store a score point per address (anchors' view) when it changed, or hourly. Kept small: 500 points each. */
+  /** Store a score point per address (anchors' view) when it changed (at most every 10 minutes), otherwise daily.
+   *  Kept small: 500 points for each of up to 2000 addresses. */
   recordHistory(now = Date.now()) {
     const model = this.model(undefined);
-    const addresses = [...new Set([...this.boardAddresses(), ...(this.config.anchors ?? [])])].filter(isAddress).slice(0, 5000);
+    const addresses = [...new Set([...this.boardAddresses(), ...(this.config.anchors ?? [])])].filter(isAddress).slice(0, 2000);
     let changed = false;
     for (const address of addresses) {
       const score = model.brief(address).score;
       const points = this.scoreHistory[address] ??= [];
       const last = points.at(-1);
-      if (last && ((last[1] === score && now - last[0] < HOUR) || now - last[0] < 10 * 60_000)) continue;
+      if (last && ((last[1] === score && now - last[0] < 24 * HOUR) || now - last[0] < 10 * 60_000)) continue;
       points.push([now, score]);
       if (points.length > 500) points.splice(0, points.length - 500);
       changed = true;
