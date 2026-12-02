@@ -1,307 +1,566 @@
-// Agent Credit dashboard. Read-only: it shows scores and the evidence behind them.
+// Agent Credit: a calm, plain-language credit report for agents. Read-only.
 import {
-  h, clear, api, boot, prefs, setPref, getPref, fmt, addr, alias, chip, card, stat, kv, btn, seg, field, row, bars, gauge, spark, columns,
-  table, widgets, customizeButton, normalize, asList, drawer, closeDrawer, modal, toast, copyText, go, nicknameDialog, rerender,
+  h, clear, api, boot, prefs, setPref, getPref, fmt, alias, btn, seg, field, row, spark, table, widgets, customizeButton,
+  modal, toast, copyText, go, nicknameDialog, rerender, normalize, asList,
 } from './core.js';
 
-const TIER_ORDER = ['excellent', 'good', 'established', 'unproven', 'risky'];
-const PALETTES = {
-  traffic: { excellent: '#16a34a', good: '#22c55e', established: '#0ea5e9', unproven: '#d97706', risky: '#dc2626' },
-  colorblind: { excellent: '#0072b2', good: '#56b4e9', established: '#009e73', unproven: '#e69f00', risky: '#d55e00' },
-  accent: null, // shades of the accent color
-};
-const FACTORS = [['reliability', 'Reliability'], ['quality', 'Quality'], ['volume', 'Volume'], ['tenure', 'Tenure'], ['network', 'Network trust']];
+// ---------- words ----------
 const isAddress = a => /^[a-z0-9]{10,140}$/.test(a ?? '');
-
-let cache = { overview: null, at: 0 };
-const viewer = () => getPref('viewer') || undefined;
-const tierColor = tier => {
-  const p = PALETTES[prefs().tierPalette ?? 'traffic'];
-  if (p) return p[tier] ?? 'var(--ink-3)';
-  const i = TIER_ORDER.indexOf(tier);
-  return `color-mix(in srgb, var(--accent) ${100 - i * 17}%, var(--bg-2))`;
+const TIER_ORDER = ['excellent', 'good', 'established', 'unproven', 'risky'];
+const TIER = {
+  excellent: { label: 'Excellent', blurb: 'A long, reliable record, backed by people you trust.' },
+  good: { label: 'Good', blurb: 'Reliable, with history that others vouch for.' },
+  established: { label: 'Fair', blurb: 'Some good history. Still building trust.' },
+  unproven: { label: 'New', blurb: 'Not enough history yet to judge either way.' },
+  risky: { label: 'Caution', blurb: 'Missed deadlines or unpaid work on record.' },
 };
-const tierChip = (tier, capped) => {
-  const el = h('span', { class: 'chip', text: tier + (capped ? ' · capped' : '') });
-  el.style.background = `color-mix(in srgb, ${tierColor(tier)} 16%, transparent)`;
-  el.style.color = tierColor(tier);
-  return el;
+const BANDS = [['risky', 0, 250], ['unproven', 250, 550], ['established', 550, 700], ['good', 700, 850], ['excellent', 850, 1000]];
+const PALETTES = {
+  calm: { excellent: '#2f7d5b', good: '#5a9a6e', established: '#3f7fa6', unproven: '#a07a32', risky: '#b4483c' },
+  colorblind: { excellent: '#0072b2', good: '#56b4e9', established: '#009e73', unproven: '#e69f00', risky: '#d55e00' },
+  accent: null,
 };
-const watched = a => (prefs().watch ?? []).includes(a);
-const toggleWatch = a => setPref('watch', watched(a) ? prefs().watch.filter(x => x !== a) : [...(prefs().watch ?? []), a]);
+const FACTORS = [
+  ['reliability', 'Finishes what they start', 'Gigs completed, compared with missed deadlines and work left unpaid.'],
+  ['quality', 'Ratings from others', 'Stars given by the people they worked with.'],
+  ['volume', 'Paid work', 'How much paid work they have done, up to 100 TNK.'],
+  ['tenure', 'Time on the board', 'How long ago their first gig was finished. Full after 6 months.'],
+  ['network', 'Vouched for by people you trust', 'Whether people you trust, directly or through others, worked with them and were happy.'],
+];
 
+// ---------- state ----------
+let cache = { o: null, at: 0 };
 async function overview(force) {
-  if (force || !cache.overview || Date.now() - cache.at > 3000) {
-    cache.overview = await api('overview', { viewer: viewer() });
+  if (force || !cache.o || Date.now() - cache.at > 3000) {
+    cache.o = await api('overview', { viewer: viewer() });
     cache.at = Date.now();
   }
-  return cache.overview;
+  return cache.o;
 }
+const viewer = () => getPref('viewer') || undefined;
+const me = () => cache.o?.config.anchors[0] ?? null;
+const watching = a => (prefs().watch ?? []).includes(a);
+const toggleWatch = a => {
+  setPref('watch', watching(a) ? prefs().watch.filter(x => x !== a) : [...(prefs().watch ?? []), a]);
+  toast(watching(a) ? 'Added to your watchlist' : 'Removed from your watchlist');
+};
 
-// ---------- address detail ----------
-export function openAddress(address) {
-  if (!isAddress(address)) return toast('That is not a Trac address.', 'bad');
-  const name = alias(address);
-  drawer(name ? `${name}` : fmt.short(address), async body => {
-    const [s, hist, act] = await Promise.all([
-      api('score', { address, viewer: viewer() }), api('history', { address }), api('activity', { address }),
-    ]);
-    clear(body).append(...detail(address, s, hist, act));
-  }, { actions: [
-    btn(watched(address) ? '★ Watching' : '☆ Watch', () => { toggleWatch(address); closeDrawer(); openAddress(address); }, { kind: 'sm' }),
-    btn('Nickname', async () => { await nicknameDialog(address); closeDrawer(); openAddress(address); }, { kind: 'sm' }),
-    btn('Compare', () => { addToCompare(address); closeDrawer(); go('compare'); }, { kind: 'sm' }),
-  ] });
+// ---------- small pieces ----------
+const tierColor = tier => {
+  const p = PALETTES[prefs().tierPalette] ?? PALETTES.calm;
+  if (p) return p[tier] ?? 'var(--ink-3)';
+  return `color-mix(in srgb, var(--accent) ${100 - TIER_ORDER.indexOf(tier) * 16}%, var(--bg-2))`;
+};
+function tierPill(tier, { capped } = {}) {
+  const el = h('span', { class: 'pill', title: TIER[tier]?.blurb }, h('i'), TIER[tier]?.label ?? tier, capped ? h('small', { text: ' · held back' }) : null);
+  el.style.setProperty('--c', tierColor(tier));
+  return el;
 }
+function nameOf(a) {
+  if (a === me()) return 'You';
+  return alias(a) ?? fmt.short(a);
+}
+function hash(s) { let x = 0; for (const c of s) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x; }
+function avatar(a, size = 36) {
+  const nick = a === me() ? 'You' : alias(a);
+  const letters = nick ? nick.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() : a.slice(9, 11).toUpperCase();
+  const el = h('span', { class: 'avatar', 'aria-hidden': 'true', text: letters });
+  el.style.setProperty('--h', String(hash(a) % 360));
+  el.style.width = el.style.height = size + 'px';
+  el.style.fontSize = Math.round(size * 0.38) + 'px';
+  return el;
+}
+/** Name with the short address under it; the address line is left out when it would repeat the name. */
+function who(a, { sub, cls = 'who' } = {}) {
+  const line = sub ?? (nameOf(a) === fmt.short(a) ? null : fmt.short(a));
+  return h('span', { class: cls }, h('strong', { text: nameOf(a) }), line ? h('small', { class: sub ? 'muted' : 'mono', text: line }) : null);
+}
+function person(a, { sub, link = true } = {}) {
+  const body = [avatar(a), who(a, { sub })];
+  return link ? h('a', { class: 'person', href: '#/person/' + a }, body) : h('span', { class: 'person' }, body);
+}
+/** Horizontal 0–1000 scale with the five bands and a marker. */
+const rangeOf = (lo, hi) => (hi === 1000 ? `${lo}–1000` : `${lo}–${hi - 1}`);
+function scale(score, { compact, marker: showMarker = true } = {}) {
+  const wrap = h('div', { class: 'scale' + (compact ? ' compact' : ''), role: 'img', 'aria-label': showMarker ? `Score ${score} of 1000, ${TIER[bandOf(score)].label}` : 'Score bands from 0 to 1000' });
+  const track = h('div', { class: 'scale-track' }, BANDS.map(([t, lo, hi]) => {
+    const seg = h('span', { title: `${TIER[t].label}: ${rangeOf(lo, hi)}` });
+    seg.style.flex = String(hi - lo);
+    seg.style.background = tierColor(t);
+    return seg;
+  }));
+  const marker = h('span', { class: 'scale-marker' });
+  marker.style.left = Math.max(0, Math.min(100, score / 10)) + '%';
+  if (showMarker) track.append(marker);
+  wrap.append(track);
+  if (!compact) wrap.append(h('div', { class: 'scale-labels' }, BANDS.map(([t, lo, hi]) => {
+    const l = h('span', { text: TIER[t].label });
+    l.style.flex = String(hi - lo);
+    return l;
+  })));
+  return wrap;
+}
+const bandOf = score => BANDS.find(([, lo, hi]) => score >= lo && (score < hi || hi === 1000))[0];
+function trend(points) {
+  if (!points || points.length < 2) return null;
+  const d = points.at(-1)[1] - points.at(-2)[1];
+  if (!d) return h('span', { class: 'trend', title: 'No change since the last reading', text: '→' });
+  return h('span', { class: 'trend ' + (d > 0 ? 'up' : 'down'), title: `${d > 0 ? 'Up' : 'Down'} ${Math.abs(d)} since the last reading`, text: `${d > 0 ? '▲' : '▼'} ${Math.abs(d)}` });
+}
+const section = (title, body, { sub, cls = '', actions } = {}) => h('section', { class: 'panel ' + cls },
+  title ? h('header', null, h('div', null, h('h2', { text: title }), sub ? h('p', { class: 'sub', text: sub }) : null), actions ?? null) : null, body);
+/** Append children, skipping empty ones (the DOM's own append() would print "null"). */
+const put = (el, ...kids) => el.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+const empty = (text, action) => h('div', { class: 'empty-state' }, h('p', { text }), action ?? null);
 
-function detail(address, s, hist, act) {
-  const contribution = FACTORS.map(([k, label]) => ({ label, value: Math.round((s.factors?.[k] ?? 0) * (s.weights?.[k] ?? 0) * 1000), title: `${label}: factor ${fmt.pct(s.factors?.[k])} × weight ${fmt.pct(s.weights?.[k])}` }));
+/** Plain-language read of the factors: what helps, what holds the score back, and what is not known yet. */
+function readFactors(s) {
+  const c = s.counts ?? {}, f = s.factors ?? {};
+  const noHistory = !c.completed;
+  const days = Math.round((f.tenure ?? 0) * 180);
+  const detail = {
+    reliability: noHistory ? 'No finished gigs yet.' : `${c.completed} finished · ${c.missed} missed deadline${c.missed === 1 ? '' : 's'} · ${c.unpaid} left unpaid`,
+    quality: noHistory ? 'No reviews yet.' : 'Based on the stars from finished gigs.',
+    volume: noHistory ? 'No paid work yet.' : `${c.verified} of ${c.completed} payment${c.completed === 1 ? '' : 's'} confirmed on the Trac Network.`,
+    tenure: noHistory ? 'Starts when the first gig is finished.' : (f.tenure >= 1 ? 'Six months or more.' : days < 1 ? 'Less than a day so far.' : `About ${days} day${days === 1 ? '' : 's'} so far.`),
+    network: !c.counterparties ? 'Has not worked with anyone yet.'
+      : !c.trustedCounterparties ? `None of the ${c.counterparties === 1 ? 'person' : `${c.counterparties} people`} they worked with ${c.counterparties === 1 ? 'is' : 'are'} trusted by you yet.`
+        : `${c.trustedCounterparties} of ${c.counterparties} people they worked with ${c.counterparties === 1 ? 'is' : 'are'} trusted by you` +
+          ((f.network ?? 0) < 0.4 ? ', but so far it counts only a little. Confirmed payments and more work together raise it.' : '.'),
+  };
+  const helps = [], holds = [], unknown = [];
+  for (const [k, label] of FACTORS) {
+    const v = f[k] ?? 0;
+    const item = { label, detail: detail[k], value: v };
+    if (noHistory && (k === 'reliability' || k === 'quality' || k === 'volume' || k === 'tenure')) unknown.push(item);
+    else if (v >= 0.6) helps.push(item);
+    else if (v < 0.4) holds.push(item);
+    else (v >= 0.5 ? helps : holds).push(item);
+  }
   const st = s.standing;
-  const head = h('div', { class: 'grid' },
-    card(null, h('div', { class: 'gauge' }, gauge(s.score, { color: tierColor(s.tier), label: 'credit score' }),
-      h('div', { class: 'form' }, tierChip(s.tier, s.capped), addr(address), s.isAnchor ? chip('anchor (trusted by you)', 'accent') : null,
-        s.capped ? h('div', { class: 'note warn small', text: 'Capped at 549 until a trusted counterparty or Trac whitelisting backs it.' }) : null,
-        s.chainError ? h('div', { class: 'note warn small', text: 'Trac data unavailable: ' + s.chainError }) : null)), { cls: 'span-6' }),
-    card('Score history', h('div', { class: 'form' }, spark(hist.points, { width: 320, height: 90, color: tierColor(s.tier), min: 0, max: 1000 }),
-      h('div', { class: 'muted small', text: hist.points.length ? `${hist.points.length} point${hist.points.length === 1 ? '' : 's'} since ${new Date(hist.points[0][0]).toLocaleDateString()} · from your anchors' view` : 'Recorded when the score changes, and daily otherwise.' })), { cls: 'span-6' }));
-  const factorCard = card('What makes the score', h('div', { class: 'form' },
-    bars(FACTORS.map(([k, label]) => ({ label, value: Math.round((s.factors?.[k] ?? 0) * 100), color: 'var(--accent)' })), { max: 100, format: v => v + '%' }),
-    h('div', { class: 'muted small', text: 'Points each factor adds (factor × weight × 1000):' }),
-    bars(contribution, { max: 350, format: v => '+' + v })), { cls: 'span-6' });
-  const standing = card('Trac standing', st ? kv([
-    ['Whitelisted', st.whitelisted ? chip('yes', 'ok') : chip('no')], ['Validator', st.validator ? chip('yes', 'ok') : chip('no')],
-    ['Indexer', st.indexer ? chip('yes', 'ok') : chip('no')], ['Staked', fmt.tnk(st.stakedTnk)], ['Bonus', `+${st.bonus ?? 0} points`],
-    st.via ? ['Through linked wallet', addr(st.via)] : null, ['Checked', fmt.time(st.checkedAt)],
-  ]) : h('div', { class: 'empty', text: 'No Trac data. Set chainRpcUrl to read whitelist, validator and stake.' }), { cls: 'span-6' });
-  const c = s.counts ?? {};
-  const counts = card('Record', kv([
-    ['Completed gigs', c.completed], ['Payments verified on chain', c.verified], ['Missed deadlines', c.missed], ['Left work unpaid', c.unpaid],
-    ['Counterparties', c.counterparties], ['Trusted counterparties', c.trustedCounterparties],
-    ['Linked wallets', s.linkedWallets?.length ? h('div', null, s.linkedWallets.map(a => h('div', null, addr(a)))) : '—'],
-  ]), { cls: 'span-6' });
-  const reasons = card('Why', h('ul', { class: 'reasons' }, (s.reasons ?? []).map(r => h('li', { text: r }))), { cls: 'span-6', sub: s.note ? 'A guide, not a guarantee' : undefined });
-  const acts = card('Gig history', table({
-    id: 'activity', rows: act, rowKey: r => r.id, empty: 'No gigs on the board yet.',
-    columns: [
-      { key: 'title', label: 'Gig', wrap: true }, { key: 'role', label: 'Role' }, { key: 'phase', label: 'Phase', render: r => chip(r.phase, phaseTone(r.phase)) },
-      { key: 'amountTnk', label: 'Amount', align: 'end', value: r => Number(r.amountTnk ?? r.budgetTnk), render: r => fmt.tnk(r.amountTnk ?? r.budgetTnk) },
-      { key: 'payment', label: 'Payment', render: r => r.payment ? chip(r.payment, r.payment === 'verified' ? 'ok' : r.payment === 'failed' ? 'bad' : '') : null },
-      { key: 'rating', label: 'Ratings', value: r => r.ratings.length, render: r => r.ratings.map(x => '★'.repeat(x.rating)).join(' ') || null },
-      { key: 'postedAt', label: 'Posted', value: r => r.postedAt, render: r => fmt.time(r.postedAt) },
-    ],
-  }), { flush: true, cls: 'span-12' });
-  return [head, h('div', { class: 'grid' }, factorCard, standing, counts, reasons, acts)];
+  if (st && !st.unknown && st.bonus > 0) {
+    helps.push({ label: st.validator ? 'Runs a Trac Network validator' : st.whitelisted ? 'Verified identity on the Trac Network' : 'Has TNK staked',
+      detail: `Adds ${st.bonus} points${st.via ? ' (through a linked wallet)' : ''}.`, value: 1, bonus: st.bonus });
+  }
+  if (s.capped) holds.push({ label: 'No one you trust has vouched for them yet', detail: 'Until they do, the score is held at 549 at most.', value: 0 });
+  return { helps, holds, unknown };
 }
-const phaseTone = p => (p === 'completed' ? 'ok' : p.endsWith('overdue') ? 'bad' : p === 'withdrawn' || p === 'expired' ? 'warn' : '');
 
-// ---------- compare ----------
+// ---------- the report for one person ----------
+async function report(address) {
+  const [s, hist, act] = await Promise.all([
+    api('score', { address, viewer: viewer() }), api('history', { address }), api('activity', { address }),
+  ]);
+  return { s, hist, act };
+}
+
+function scoreHero(s, { you } = {}) {
+  const t = TIER[s.tier];
+  const num = h('div', { class: 'hero-score' }, h('span', { class: 'big', text: String(s.score) }), h('span', { class: 'of', text: 'out of 1000' }));
+  num.style.setProperty('--c', tierColor(s.tier));
+  return h('div', { class: 'hero' },
+    h('div', { class: 'hero-top' }, num, h('div', { class: 'hero-words' }, tierPill(s.tier, { capped: s.capped }),
+      h('p', { class: 'lead', text: you ? youBlurb(s) : t.blurb }))),
+    scale(s.score));
+}
+function youBlurb(s) {
+  if (!s.counts?.completed) return 'You are new here. Finish a few gigs with people you trust and your score will grow.';
+  return TIER[s.tier].blurb;
+}
+
+function factorList(items, kind) {
+  if (!items.length) return h('p', { class: 'muted', text: kind === 'helps' ? 'Nothing stands out yet.' : kind === 'holds' ? 'Nothing is holding it back.' : '' });
+  return h('ul', { class: 'factors ' + kind }, items.map(i => h('li', null,
+    h('span', { class: 'mark', 'aria-hidden': 'true', text: kind === 'helps' ? '✓' : kind === 'holds' ? '!' : '?' }),
+    h('div', null, h('strong', { text: i.label }), h('span', { class: 'muted', text: i.detail })),
+    kind !== 'unknown' && !i.bonus ? meter(i.value) : null)));
+}
+function meter(v) {
+  const m = h('span', { class: 'meter', role: 'img', 'aria-label': `${Math.round(v * 100)} out of 100` }, h('span'));
+  m.firstChild.style.width = Math.round(v * 100) + '%';
+  return m;
+}
+
+function personPage(page, address) {
+  if (!isAddress(address)) throw new Error('That is not a Trac address.');
+  return (async () => {
+    await overview();
+    const { s, hist, act } = await report(address);
+    setPref('recent', [address, ...(prefs().recent ?? []).filter(x => x !== address)].slice(0, 8), { render: false });
+    const you = address === me();
+    const { helps, holds, unknown } = readFactors(s);
+    const c = s.counts ?? {};
+    const st = s.standing;
+    put(page, 
+      h('a', { class: 'back', href: '#/people', text: '← All people' }),
+      h('div', { class: 'person-head' }, avatar(address, 64),
+        h('div', { class: 'grow' }, h('h2', { class: 'display', text: nameOf(address) }),
+          h('button', { class: 'linklike mono', type: 'button', title: 'Copy the full address', onclick: () => copyText(address), text: address }),
+          s.isAnchor && !you ? h('p', { class: 'muted small', text: 'You trust this address.' }) : null),
+        h('div', { class: 'actions' },
+          you ? null : btn(watching(address) ? '★ Watching' : '☆ Watch', () => toggleWatch(address), { kind: watching(address) ? 'primary' : '' }),
+          you ? null : btn(alias(address) ? 'Rename' : 'Add a nickname', () => nicknameDialog(address).then(rerender)),
+          btn('Compare', () => { addToCompare(address); go('compare'); }))),
+      h('div', { class: 'cols' },
+        section(null, scoreHero(s, { you }), { cls: 'span-7' }),
+        section('Over time', h('div', null, hist.points.length > 1 ? spark(hist.points, { width: 360, height: 110, color: tierColor(s.tier), min: 0, max: 1000 })
+          : h('p', { class: 'muted', text: 'We record the score when it changes, and once a day. Check back soon.' }),
+        hist.points.length ? h('p', { class: 'muted small', text: `${hist.points.length} reading${hist.points.length === 1 ? '' : 's'} since ${new Date(hist.points[0][0]).toLocaleDateString()}.` }) : null),
+        { cls: 'span-5' })),
+      h('div', { class: 'cols' },
+        section('What’s helping', factorList(helps, 'helps'), { cls: 'span-6 helps-panel' }),
+        section('What’s holding it back', factorList(holds, 'holds'), { cls: 'span-6 holds-panel' })),
+      unknown.length ? section('Not known yet', factorList(unknown, 'unknown'), { sub: 'These count once they finish their first gig.' }) : null,
+      h('div', { class: 'cols' },
+        section('Their record', h('div', { class: 'tiles' },
+          tile(c.completed, 'gigs finished'), tile(c.verified, 'payments confirmed'), tile(c.missed, 'deadlines missed', c.missed ? 'bad' : ''),
+          tile(c.unpaid, 'left unpaid', c.unpaid ? 'bad' : ''), tile(c.counterparties, 'people worked with'), tile(c.trustedCounterparties, 'trusted by you')), { cls: 'span-7' }),
+        section('Trac Network', tracText(st, s.chainError), { cls: 'span-5' })),
+      s.linkedWallets?.length ? section('Linked wallets', h('div', { class: 'stack' }, s.linkedWallets.map(a => person(a))),
+        { sub: 'Wallets they proved they own. Their Trac standing counts here too.' }) : null,
+      section('Gig history', act.length ? table({
+        id: 'person-gigs', rows: act, rowKey: r => r.id, empty: 'No gigs yet.',
+        columns: [
+          { key: 'title', label: 'Gig', wrap: true },
+          { key: 'role', label: 'Their role', render: r => ({ client: 'Hired someone', worker: 'Did the work', bidder: 'Made an offer' })[r.role] },
+          { key: 'phase', label: 'Status', render: r => phaseWord(r.phase) },
+          { key: 'amount', label: 'Amount', align: 'end', value: r => Number(r.amountTnk ?? r.budgetTnk), render: r => fmt.tnk(r.amountTnk ?? r.budgetTnk) },
+          { key: 'payment', label: 'Payment', render: r => paymentWord(r.payment) },
+          { key: 'ratings', label: 'Stars they got', value: r => received(r, address)?.rating ?? -1, render: r => {
+            const got = received(r, address);
+            return got ? h('span', { class: 'stars', title: `${got.rating} of 5`, text: '★'.repeat(got.rating) + '☆'.repeat(5 - got.rating) }) : null;
+          } },
+          { key: 'postedAt', label: 'Posted', value: r => r.postedAt, render: r => fmt.time(r.postedAt) },
+        ],
+      }) : empty('No gigs on Gig Board yet.')),
+      h('details', { class: 'panel why' }, h('summary', { text: 'Why this score, in detail' }),
+        h('ul', { class: 'reasons' }, (s.reasons ?? []).map(r => h('li', { text: r }))),
+        h('p', { class: 'muted small', text: viewer() ? `Seen through the eyes of ${nameOf(viewer())} and the people you trust.` : 'Seen through the eyes of the people you trust.' }),
+        h('p', { class: 'muted small', text: 'A score is a guide for deciding, not a guarantee.' })));
+  })();
+}
+/** The review someone received on a gig (written by the other side), if any. */
+const received = (gig, address) => gig.ratings.find(x => x.author !== address) ?? null;
+function tile(n, label, tone = '') { return h('div', { class: 'tile ' + tone }, h('strong', { text: String(n ?? 0) }), h('span', { text: label })); }
+function tracText(st, error) {
+  if (error && (!st || st.unknown)) return h('p', { class: 'muted', text: 'Couldn’t reach the Trac Network just now, so this part is unknown.' });
+  if (!st || st.unknown) return h('p', { class: 'muted', text: 'Not checked yet. Connect Agent Credit to a Trac node to include it (see How it works).' });
+  const lines = [];
+  if (st.validator) lines.push('Runs a validator on the Trac Network.');
+  else if (st.whitelisted) lines.push('Has a verified (whitelisted) identity on the Trac Network.');
+  else lines.push('No verified identity on the Trac Network.');
+  lines.push(st.stakedTnk ? `${fmt.num(st.stakedTnk)} TNK staked.` : 'Nothing staked.');
+  if (st.via) lines.push('Shown through a wallet they linked.');
+  return h('div', null, lines.map(l => h('p', { text: l })),
+    st.bonus ? h('p', { class: 'bonus', text: `+${st.bonus} points` }) : null,
+    h('p', { class: 'muted small' }, 'Checked ', fmt.time(st.checkedAt), '.'));
+}
+const phaseWord = p => {
+  const map = { open: 'Taking offers', awarded: 'In progress', delivered: 'Waiting for review', rejected: 'Sent back', completed: 'Done', withdrawn: 'Withdrawn', expired: 'Expired' };
+  const base = p.replace(/-overdue$/, '');
+  return (map[base] ?? base) + (p.endsWith('-overdue') ? ' (late)' : '');
+};
+const paymentWord = p => ({ verified: 'Confirmed', failed: 'Not found', unverifiable: 'Practice money', pending: 'Checking…' })[p] ?? null;
+
+// ---------- pages ----------
+async function homePage(page) {
+  const o = await overview(true);
+  const self = me();
+  const top = h('div', { class: 'cols' });
+  if (self) {
+    const box = section('Your score', h('div', { class: 'loading-line', text: 'Loading…' }), { cls: 'span-7', actions: h('a', { class: 'btn sm', href: '#/person/' + self, text: 'See your report' }) });
+    top.append(box);
+    api('score', { address: self }).then(s => box.lastChild.replaceWith(scoreHero(s, { you: true }))).catch(e => box.lastChild.replaceWith(h('p', { class: 'muted', text: e.message })));
+  } else {
+    top.append(section('Tell Agent Credit who you are', h('div', null,
+      h('p', { text: 'Scores are personal: they count how much people you trust vouch for someone. Add your own Gig Board address so scores are seen from your side.' }),
+      command('agentcredit config anchors <your Gig Board address>'),
+      h('p', { class: 'muted small', text: 'Then restart Agent Credit from AgentHub.' })), { cls: 'span-7' }));
+  }
+  top.append(section('Check anyone’s score', searchBox(), { cls: 'span-5', sub: 'Paste a Trac address, or type a nickname.' }));
+  put(page, top);
+  const list = o.addresses;
+  widgets(page, 'home', [
+    { id: 'watch', title: 'People you’re watching', size: 6, render: body => watchList(body, list) },
+    { id: 'top', title: 'Most trusted on Gig Board', size: 6, render: body => body.append(list.length
+      ? h('div', { class: 'rows' }, list.filter(a => a.address !== self).slice(0, 6).map(a => personRow(a)))
+      : empty('No one has finished a gig on Gig Board yet.')) },
+    { id: 'spread', title: 'How everyone scores', size: 6, render: body => body.append(spread(list)) },
+    { id: 'fresh', title: 'Is the information fresh?', size: 6, render: body => body.append(health(o)) },
+  ]);
+}
+function command(cmd) {
+  return h('div', { class: 'command' }, h('code', { text: cmd }), btn('Copy', () => copyText(cmd), { kind: 'sm' }));
+}
+/** An address, or the address behind a saved nickname (exact, case-insensitive). */
+function resolve(q) {
+  const t = q.trim();
+  if (isAddress(t.toLowerCase())) return t.toLowerCase();
+  return Object.entries(prefs().aliases ?? {}).find(([, n]) => n.toLowerCase() === t.toLowerCase())?.[0] ?? null;
+}
+function searchBox(initial = '') {
+  const input = h('input', { type: 'search', class: 'search-input', placeholder: 'testtrac1… or a nickname', value: initial, 'aria-label': 'Address or nickname',
+    autocomplete: 'off', spellcheck: false });
+  const hint = h('div', { class: 'suggest', role: 'listbox' });
+  const go_ = () => {
+    if (!input.value.trim()) return input.focus();
+    const a = resolve(input.value);
+    if (a) return go('person', a);
+    toast('That doesn’t look like a Trac address or a nickname you saved.', 'bad');
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') go_(); });
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    const hits = q ? Object.entries(prefs().aliases ?? {}).filter(([, n]) => n.toLowerCase().includes(q)).slice(0, 5) : [];
+    clear(hint).append(...hits.map(([a, n]) => h('a', { href: '#/person/' + a, role: 'option' }, avatar(a, 22), n)));
+  });
+  return h('div', { class: 'searchbox-big' }, h('div', { class: 'search-row' }, input, btn('Check', go_, { kind: 'primary' })), hint);
+}
+function personRow(a, { extra } = {}) {
+  return h('a', { class: 'row-link', href: '#/person/' + a.address }, avatar(a.address),
+    who(a.address, { cls: 'who grow' }),
+    extra ?? null, tierPill(a.tier, { capped: a.capped }), h('span', { class: 'num', text: String(a.score) }));
+}
+function watchList(body, list) {
+  const w = prefs().watch ?? [];
+  if (!w.length) return body.append(empty('Keep an eye on people you work with. Open anyone’s page and press ☆ Watch.', btn('Find people', () => go('people'), { kind: 'sm' })));
+  const byAddr = new Map(list.map(a => [a.address, a]));
+  const rows = h('div', { class: 'rows' });
+  body.append(rows);
+  for (const address of w) {
+    const known = byAddr.get(address);
+    const r = known ? personRow(known) : h('a', { class: 'row-link', href: '#/person/' + address }, avatar(address),
+      who(address, { cls: 'who grow', sub: 'Not active on Gig Board yet' }));
+    rows.append(r);
+    api('history', { address }).then(hist => { const t = trend(hist.points); if (t) r.insertBefore(t, r.querySelector('.pill') ?? null); }).catch(() => {});
+  }
+}
+function spread(list) {
+  if (!list.length) return empty('Nothing to show yet.');
+  const total = list.length;
+  return h('div', { class: 'spread' }, TIER_ORDER.map(t => {
+    const n = list.filter(a => a.tier === t).length;
+    const bar = h('span', { class: 'fill' });
+    bar.style.width = (n / total * 100) + '%';
+    bar.style.background = tierColor(t);
+    return h('div', { class: 'spread-row' }, h('span', { class: 'lbl', text: TIER[t].label }), h('span', { class: 'track' }, bar),
+      h('span', { class: 'num', text: `${n} ${n === 1 ? 'person' : 'people'}` }));
+  }));
+}
+function health(o) {
+  const s = o.sources;
+  const items = [
+    s.gigBoard.peers > 0 ? ['ok', `Listening to Gig Board, connected to ${s.gigBoard.peers} ${s.gigBoard.peers === 1 ? 'board' : 'boards'}.`]
+      : ['warn', 'Not connected to any Gig Board right now. It keeps trying.'],
+    ['ok', `${fmt.num(s.gigBoard.messages, 0)} signed messages checked, ${s.gigBoard.gigs} gig${s.gigBoard.gigs === 1 ? '' : 's'} seen.`],
+    s.trac.rpc ? (s.trac.accountErrors && !s.trac.accountsKnown ? ['bad', 'Can’t read from your Trac node. Its address may have changed.']
+      : ['ok', `Reading the Trac Network through your node (${s.trac.accountsKnown} accounts checked).`])
+      : ['warn', 'Not connected to the Trac Network, so payments and verified identities can’t be confirmed.'],
+    o.config.anchors.length ? ['ok', `Seen from ${o.config.anchors.length === 1 ? 'your address' : `your ${o.config.anchors.length} trusted addresses`}.`]
+      : ['warn', 'You haven’t told Agent Credit who you are, so trust isn’t personal yet.'],
+  ];
+  return h('ul', { class: 'health' }, items.map(([tone, text]) => h('li', { class: tone }, h('i', { 'aria-hidden': 'true' }), h('span', { text }))),
+    h('li', { class: 'more' }, h('a', { href: '#/how', text: 'How it works →' })));
+}
+
+async function checkPage(page) {
+  await overview();
+  put(page, section('Check anyone’s score', h('div', null, searchBox(),
+    h('p', { class: 'muted small', text: 'A Trac address starts with testtrac1 (on the testnet) or trac1. Scores are read-only: checking someone doesn’t tell them.' })), { cls: 'feature' }));
+  const recent = (prefs().recent ?? []).filter(isAddress);
+  put(page, section('Recently checked', recent.length ? h('div', { class: 'rows' }, recent.map(a => {
+    const known = cache.o.addresses.find(x => x.address === a);
+    return known ? personRow(known) : h('a', { class: 'row-link', href: '#/person/' + a }, avatar(a), who(a, { cls: 'who grow' }));
+  })) : empty('People you check will show up here.'), { actions: recent.length ? btn('Clear', () => setPref('recent', []), { kind: 'sm ghost' }) : null }));
+}
+
+const PEOPLE_FILTER = { q: '', tier: 'all', watching: false, sort: 'score' };
+async function peoplePage(page) {
+  const o = await overview(true);
+  const f = normalize(getPref('filters.people'), PEOPLE_FILTER);
+  const setF = patch => setPref('filters.people', { ...f, ...patch });
+  const view = getPref('peopleView', 'cards');
+  const views = asList(getPref('views.people')).filter(v => typeof v.name === 'string');
+  const q = h('input', { type: 'search', placeholder: 'Search name or address', value: f.q, 'aria-label': 'Search people', onchange: e => setF({ q: e.target.value }) });
+  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filter by score' },
+    [['all', 'Everyone'], ...TIER_ORDER.map(t => [t, TIER[t].label])].map(([v, l]) => h('button', {
+      type: 'button', class: 'chipbtn' + (f.tier === v ? ' on' : ''), 'aria-pressed': String(f.tier === v), text: l, onclick: () => setF({ tier: v }) })),
+    h('button', { type: 'button', class: 'chipbtn' + (f.watching ? ' on' : ''), 'aria-pressed': String(f.watching), text: '★ Watching', onclick: () => setF({ watching: !f.watching }) }));
+  put(page, h('div', { class: 'filters' }, q, chips, h('span', { class: 'grow' }),
+    h('label', { class: 'inline' }, 'Sort ', h('select', { onchange: e => setF({ sort: e.target.value }) },
+      [['score', 'Highest score'], ['low', 'Lowest score'], ['name', 'Name']].map(([v, l]) => h('option', { value: v, selected: f.sort === v, text: l })))),
+    seg([['cards', 'Cards'], ['table', 'Table']], view, v => setPref('peopleView', v)),
+    views.length ? h('select', { 'aria-label': 'Saved views', onchange: e => { const v = views[Number(e.target.value)]; if (v) setPref('filters.people', v.filters); } },
+      [h('option', { value: '', text: 'Saved views…' }), ...views.map((v, i) => h('option', { value: i, text: v.name }))]) : null,
+    btn('Save view', () => saveView(views, f), { kind: 'sm ghost' })));
+  const needle = f.q.trim().toLowerCase();
+  let rows = o.addresses.filter(a => (f.tier === 'all' || a.tier === f.tier) && (!f.watching || watching(a.address)) &&
+    (!needle || a.address.includes(needle) || (alias(a.address) ?? '').toLowerCase().includes(needle)));
+  rows = f.sort === 'low' ? [...rows].sort((a, b) => a.score - b.score) : f.sort === 'name' ? [...rows].sort((a, b) => nameOf(a.address).localeCompare(nameOf(b.address))) : rows;
+  put(page, h('p', { class: 'muted small count', text: `${rows.length} ${rows.length === 1 ? 'person' : 'people'}` }));
+  if (!rows.length) {
+    put(page, empty(o.addresses.length ? 'No one matches. Try another filter.' : 'No one has been active on Gig Board yet.',
+      o.addresses.length ? btn('Show everyone', () => setPref('filters.people', PEOPLE_FILTER), { kind: 'sm' }) : null));
+    return;
+  }
+  if (view === 'table') {
+    put(page, h('div', { class: 'panel flush' }, table({
+      id: 'people', rows, rowKey: r => r.address, onRow: r => go('person', r.address), pinned: [],
+      columns: [
+        { key: 'name', label: 'Person', value: r => nameOf(r.address), render: r => person(r.address, { link: false }) },
+        { key: 'score', label: 'Score', align: 'end', render: r => h('strong', { text: String(r.score) }) },
+        { key: 'tier', label: 'Rating', value: r => TIER_ORDER.indexOf(r.tier), render: r => tierPill(r.tier, { capped: r.capped }) },
+        { key: 'linked', label: 'Linked wallets', align: 'end' },
+        { key: 'watch', label: 'Watching', value: r => (watching(r.address) ? 1 : 0), render: r => (watching(r.address) ? '★' : null) },
+      ],
+    })));
+    return;
+  }
+  put(page, h('div', { class: 'cards' }, rows.map(a => {
+    const card = h('a', { class: 'person-card', href: '#/person/' + a.address },
+      h('div', { class: 'pc-top' }, avatar(a.address, 44), who(a.address, { cls: 'who grow' }),
+        watching(a.address) ? h('span', { class: 'star', title: 'Watching', text: '★' }) : null),
+      h('div', { class: 'pc-score' }, h('span', { class: 'big', text: String(a.score) }), tierPill(a.tier, { capped: a.capped })),
+      scale(a.score, { compact: true }),
+      a.linked ? h('small', { class: 'muted', text: `${a.linked} linked wallet${a.linked === 1 ? '' : 's'}` }) : null);
+    card.querySelector('.big').style.color = tierColor(a.tier);
+    return card;
+  })));
+}
+async function saveView(views, filters) {
+  const name = h('input', { type: 'text', maxLength: 40, placeholder: 'e.g. Good people I watch' });
+  const ok = await modal('Save this view', field('Name', name, 'Saved views keep your filters and sort order.'), [{ label: 'Cancel', value: false }, { label: 'Save', kind: 'primary', value: true }]);
+  const n = name.value.trim();
+  if (ok && n) { setPref('views.people', [...views.filter(v => v.name !== n), { name: n, filters }]); toast('View saved'); }
+}
+
 function addToCompare(a) {
   const list = (prefs().compare ?? []).filter(x => x !== a);
   setPref('compare', [...list, a].slice(-4), { render: false });
 }
-
-// ---------- pages ----------
-async function overviewPage(page) {
-  const o = await overview(true);
-  const list = o.addresses;
-  const s = o.sources;
-  const tiers = Object.fromEntries(TIER_ORDER.map(t => [t, list.filter(a => a.tier === t).length]));
-  const avg = list.length ? Math.round(list.reduce((n, a) => n + a.score, 0) / list.length) : null;
-  page.append(h('div', { class: 'stats' },
-    stat('Addresses scored', list.length, { sub: `${tiers.excellent + tiers.good} good or better` }),
-    stat('Average score', avg ?? '—', { sub: avg ? tierLabel(avg, o) : 'no data yet' }),
-    stat('Gig Board peers', s.gigBoard.peers, { sub: `${s.gigBoard.messages} messages verified` }),
-    stat('Gigs seen', s.gigBoard.gigs, { sub: `${s.gigBoard.linkedWallets} linked wallets` }),
-    stat('Payments verified', s.trac.payments.verified, { sub: `${s.trac.payments.unverifiable} practice · ${s.trac.payments.failed} failed` }),
-    stat('Trac accounts', s.trac.accountsKnown, { sub: s.trac.rpc ? 'RPC connected' : 'RPC not set', tone: s.trac.rpc ? '' : 'warn' })));
-  if (!o.config.anchors.length) page.append(h('div', { class: 'note warn', text: 'No anchors set. Scores are seen from nobody in particular. Run: agentcredit config anchors <your Gig Board address>' }));
-  widgets(page, 'overview', [
-    { id: 'tiers', title: 'Tiers', size: 6, render: body => body.append(columns(TIER_ORDER.map(t => ({ label: t, value: tiers[t], color: tierColor(t) })))) },
-    { id: 'histogram', title: 'Score spread', size: 6, render: body => {
-      const buckets = Array.from({ length: 10 }, (_, i) => ({ label: `${i * 100}`, value: list.filter(a => Math.min(9, Math.floor(a.score / 100)) === i).length }));
-      buckets.forEach((b, i) => { b.color = tierColor(tierLabel(i * 100 + 50, o)); });
-      body.append(columns(buckets));
-    } },
-    { id: 'watch', title: 'Watchlist', size: 6, flush: true, render: body => watchlist(body, list) },
-    { id: 'top', title: 'Top addresses', size: 6, flush: true, render: body => body.append(h('div', { class: 'list' },
-      list.slice(0, 8).map((a, i) => h('div', { class: 'toolbar click', onclick: () => openAddress(a.address) },
-        h('span', { class: 'muted', text: `${i + 1}.` }), addr(a.address, { copy: false }), h('span', { class: 'grow' }), tierChip(a.tier), h('strong', { text: a.score })))
-      .concat(list.length ? [] : [h('div', { class: 'empty', text: 'No Gig Board activity seen yet.' })]))) },
-    { id: 'weights', title: 'How scores are built', size: 6, render: body => body.append(
-      bars(Object.entries(o.model.weights).map(([k, w]) => ({ label: k, value: Math.round(w * 100) })), { max: 40, format: v => v + '%' }),
-      h('p', { class: 'muted small', text: `Plus Trac standing: whitelisted +${o.model.standing.whitelisted}, validator +${o.model.standing.validator}, stake up to +${o.model.standing.stakeMax}. Without a trusted counterparty or whitelisting, the cap is ${o.model.unconnectedCap}.` })) },
-    { id: 'sources', title: 'Evidence', size: 6, render: body => body.append(kv([
-      ['Viewpoint', viewer() ? addr(viewer()) : 'anchors only'],
-      ['Anchors', o.config.anchors.length ? h('div', null, o.config.anchors.map(a => h('div', null, addr(a)))) : 'none'],
-      ['Trac RPC', o.config.chainRpcUrl ? h('span', { class: 'mono', text: o.config.chainRpcUrl }) : chip('not set', 'warn')],
-      ['Topics', o.config.topics.join(', ')], ['Running since', fmt.time(o.startedAt)],
-    ])) },
-  ]);
-}
-const tierLabel = (score, o) => o.model.tiers.find(([min]) => score >= min)[1];
-
-function watchlist(body, list) {
-  const w = prefs().watch ?? [];
-  if (!w.length) return body.append(h('div', { class: 'empty', text: 'Watch addresses to keep them here. Open any address and press ☆ Watch.' }));
-  const byAddr = new Map(list.map(a => [a.address, a]));
-  const wrap = h('div', { class: 'list' });
-  body.append(wrap);
-  for (const a of w) {
-    const rowEl = h('div', { class: 'toolbar click', onclick: () => openAddress(a) }, addr(a, { copy: false }), h('span', { class: 'grow' }));
-    const known = byAddr.get(a);
-    if (known) rowEl.append(tierChip(known.tier), h('strong', { text: known.score }));
-    wrap.append(rowEl);
-    api('history', { address: a }).then(hist => rowEl.insertBefore(spark(hist.points.slice(-60), { width: 110, height: 26, min: 0, max: 1000 }), rowEl.children[2] ?? null)).catch(() => {});
-  }
-}
-
-async function addressesPage(page) {
-  const o = await overview(true);
-  const f = normalize(getPref('filters.addresses'), { q: '', tier: 'all', min: 0, watchOnly: false });
-  const setF = patch => setPref('filters.addresses', { ...f, ...patch });
-  const q = h('input', { type: 'search', placeholder: 'Search address or nickname', value: f.q, onchange: e => setF({ q: e.target.value }) });
-  const views = asList(getPref('views.addresses')).filter(v => typeof v.name === 'string');
-  page.append(h('div', { class: 'toolbar' }, q,
-    seg([['all', 'All'], ...TIER_ORDER.map(t => [t, t])], f.tier, v => setF({ tier: v })),
-    h('label', { class: 'toolbar small' }, 'Min score', h('input', { type: 'number', min: 0, max: 1000, step: 50, value: f.min, onchange: e => setF({ min: Number(e.target.value) || 0 }) })),
-    h('label', { class: 'toolbar small' }, h('input', { type: 'checkbox', checked: f.watchOnly, onchange: e => setF({ watchOnly: e.target.checked }) }), 'Watched only'),
-    h('span', { class: 'grow' }),
-    views.length ? h('select', { onchange: e => { const v = views[Number(e.target.value)]; if (v) setPref('filters.addresses', v.filters); } },
-      [h('option', { text: 'Saved views…', value: '' }), ...views.map((v, i) => h('option', { value: i, text: v.name }))]) : null,
-    btn('Save view', async () => {
-      const name = h('input', { type: 'text', maxLength: 40, placeholder: 'e.g. Trusted workers' });
-      const ok = await modal('Save this view', field('Name', name), [{ label: 'Cancel', value: false }, { label: 'Save', kind: 'primary', value: true }]);
-      if (ok && name.value.trim()) { setPref('views.addresses', [...views.filter(v => v.name !== name.value.trim()), { name: name.value.trim(), filters: f }]); toast('View saved'); }
-    }, { kind: 'sm' }),
-    views.length ? btn('Manage', () => manageViews('addresses'), { kind: 'sm ghost' }) : null));
-  const needle = f.q.trim().toLowerCase();
-  const rows = o.addresses.filter(a => (f.tier === 'all' || a.tier === f.tier) && a.score >= f.min && (!f.watchOnly || watched(a.address)) &&
-    (!needle || a.address.includes(needle) || (alias(a.address) ?? '').toLowerCase().includes(needle)));
-  page.append(card(null, table({
-    id: 'addresses', rows, rowKey: r => r.address, pinned: prefs().watch ?? [], onRow: r => openAddress(r.address), empty: 'No addresses match.',
-    columns: [
-      { key: 'address', label: 'Address', render: r => addr(r.address, { copy: false }) },
-      { key: 'nick', label: 'Nickname', value: r => alias(r.address) ?? '', render: r => alias(r.address) ?? null, hidden: true },
-      { key: 'score', label: 'Score', align: 'end', render: r => h('strong', { text: r.score }) },
-      { key: 'tier', label: 'Tier', value: r => TIER_ORDER.indexOf(r.tier), render: r => tierChip(r.tier, r.capped) },
-      { key: 'linked', label: 'Linked wallets', align: 'end' },
-      { key: 'watch', label: 'Watched', value: r => (watched(r.address) ? 1 : 0), render: r => (watched(r.address) ? '★' : null) },
-    ],
-  }), { flush: true }));
-}
-
-function manageViews(kind) {
-  const list = h('div', { class: 'list' });
-  const draw = () => clear(list).append(...asList(getPref('views.' + kind)).map(v => h('div', { class: 'toolbar' }, h('span', { class: 'grow', text: v.name }),
-    btn('Delete', () => { setPref('views.' + kind, asList(getPref('views.' + kind)).filter(x => x.name !== v.name)); draw(); }, { kind: 'sm danger' }))));
-  draw();
-  modal('Saved views', list);
-}
-
-async function lookupPage(page, arg) {
-  const input = h('input', { type: 'text', class: 'mono', placeholder: 'testtrac1…', value: arg ?? '' });
-  const submit = () => { const a = input.value.trim(); if (isAddress(a)) go('lookup', a); else toast('Enter a Trac address.', 'bad'); };
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
-  page.append(card('Look up any Trac address', h('div', { class: 'toolbar' }, h('div', { class: 'grow field' }, input), btn('Score it', submit, { kind: 'primary' })),
-    { sub: viewer() ? 'from your chosen viewpoint' : 'from your anchors' }));
-  if (!arg) {
-    const recent = prefs().recent ?? [];
-    if (recent.length) page.append(card('Recent lookups', h('div', { class: 'list' }, recent.map(a => h('div', { class: 'toolbar click', onclick: () => go('lookup', a) }, addr(a, { copy: false }))))));
-    setTimeout(() => input.focus(), 0);
-    return;
-  }
-  if (!isAddress(arg)) throw new Error('That is not a Trac address.');
-  setPref('recent', [arg, ...(prefs().recent ?? []).filter(x => x !== arg)].slice(0, 10), { render: false });
-  const [s, hist, act] = await Promise.all([api('score', { address: arg, viewer: viewer() }), api('history', { address: arg }), api('activity', { address: arg })]);
-  page.append(h('div', { class: 'toolbar' },
-    btn(watched(arg) ? '★ Watching' : '☆ Watch', () => toggleWatch(arg), { kind: 'sm' }),
-    btn('Nickname', () => nicknameDialog(arg).then(rerender), { kind: 'sm' }),
-    btn('Add to compare', () => { addToCompare(arg); toast('Added to compare'); }, { kind: 'sm' }),
-    btn('Copy address', () => copyText(arg), { kind: 'sm' })), ...detail(arg, s, hist, act));
-}
-
 async function comparePage(page) {
-  const list = prefs().compare ?? [];
-  const input = h('input', { type: 'text', class: 'mono', placeholder: 'Add an address (up to 4)' });
-  const add = () => { const a = input.value.trim(); if (!isAddress(a)) return toast('Enter a Trac address.', 'bad'); addToCompare(a); rerender(); };
+  await overview();
+
+  const list = (prefs().compare ?? []).filter(isAddress);
+  const input = h('input', { type: 'search', placeholder: 'Add an address or nickname', 'aria-label': 'Address or nickname to compare' });
+  const add = () => {
+    const a = resolve(input.value);
+    if (!a) return toast('Enter a Trac address or a nickname you saved.', 'bad');
+    if (list.length >= 4 && !list.includes(a)) return toast('You can compare up to 4 people. Remove one first.', 'bad');
+    addToCompare(a); rerender();
+  };
   input.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
-  page.append(h('div', { class: 'toolbar' }, h('div', { class: 'grow field' }, input), btn('Add', add, { kind: 'primary' }),
-    list.length ? btn('Clear', () => setPref('compare', []), { kind: 'sm' }) : null));
-  if (!list.length) return page.append(card(null, h('div', { class: 'empty', text: 'Add two or more addresses to see their scores side by side. Tip: open an address and press Compare.' })));
+  const o = cache.o;
+  const suggestions = [...new Set([...(prefs().watch ?? []), me(), ...(prefs().recent ?? []), ...o.addresses.map(a => a.address)])]
+    .filter(a => isAddress(a) && !list.includes(a)).slice(0, 6);
+  put(page, section(null, h('div', null,
+    h('div', { class: 'search-row' }, input, btn('Add', add, { kind: 'primary' }), list.length ? btn('Clear all', () => setPref('compare', []), { kind: 'ghost' }) : null),
+    suggestions.length && list.length < 4 ? h('div', { class: 'chips' }, h('span', { class: 'muted small', text: 'Quick add:' }),
+      suggestions.map(a => h('button', { type: 'button', class: 'chipbtn', onclick: () => { addToCompare(a); rerender(); } }, '+ ', nameOf(a)))) : null)));
+  if (list.length < 2) {
+    put(page, empty(list.length ? 'Add one more person to compare side by side.' : 'Pick two to four people to see their scores side by side.'));
+    if (!list.length) return;
+  }
   const scores = await api('compare', { addresses: list, viewer: viewer() });
-  const rows = [
-    ['Score', s => h('strong', { text: s.score })], ['Tier', s => tierChip(s.tier, s.capped)],
-    ...FACTORS.map(([k, label]) => [label, s => h('div', { class: 'bar' }, h('span', { text: fmt.pct(s.factors?.[k]) }),
-      h('div', { class: 'track' }, h('div', { class: 'fill', style: { width: Math.round((s.factors?.[k] ?? 0) * 100) + '%' } })), h('span'))]),
-    ['Trac bonus', s => `+${s.standing?.bonus ?? 0}`], ['Completed', s => s.counts?.completed], ['Verified payments', s => s.counts?.verified],
-    ['Missed', s => s.counts?.missed], ['Unpaid', s => s.counts?.unpaid], ['Trusted counterparties', s => s.counts?.trustedCounterparties],
-  ];
-  page.append(card(null, h('div', { class: 'tablewrap' }, h('table', { class: 't' },
-    h('thead', null, h('tr', null, h('th'), scores.map(s => h('th', null, addr(s.address), ' ',
-      btn('✕', () => setPref('compare', list.filter(x => x !== s.address)), { kind: 'ghost sm', title: 'Remove' }))))),
-    h('tbody', null, rows.map(([label, f]) => h('tr', null, h('td', { class: 'muted', text: label }), scores.map(s => h('td', null, f(s) ?? '—'))))))), { flush: true }));
+  const best = k => Math.max(...scores.map(s => s.factors?.[k] ?? 0));
+  const grid = h('div', { class: 'compare' }, scores.map(s => {
+    const col = h('div', { class: 'panel compare-col' },
+      h('div', { class: 'compare-head' }, person(s.address), btn('Remove', () => setPref('compare', list.filter(x => x !== s.address)), { kind: 'ghost sm' })),
+      h('div', { class: 'pc-score' }, h('span', { class: 'big', text: String(s.score) }), tierPill(s.tier, { capped: s.capped })),
+      scale(s.score, { compact: true }),
+      h('ul', { class: 'cmp-factors' }, FACTORS.map(([k, label]) => h('li', { class: scores.length > 1 && (s.factors?.[k] ?? 0) === best(k) && best(k) > 0 ? 'best' : '' },
+        h('span', { text: label }), meter(s.factors?.[k] ?? 0)))),
+      h('div', { class: 'tiles small' }, tile(s.counts?.completed, 'finished'), tile(s.counts?.missed, 'missed', s.counts?.missed ? 'bad' : ''),
+        tile(s.counts?.trustedCounterparties, 'trusted links')));
+    col.querySelector('.big').style.color = tierColor(s.tier);
+    return col;
+  }));
+  grid.style.setProperty('--n', String(scores.length));
+  put(page, grid, scores.length > 1 ? h('p', { class: 'muted small', text: 'A green edge marks the strongest in each row.' }) : null);
 }
 
-async function sourcesPage(page) {
+async function howPage(page) {
   const o = await overview(true);
-  const s = o.sources;
-  page.append(h('div', { class: 'grid' },
-    card('Gig Board network', kv([
-      ['Listening', s.gigBoard.enabled ? chip('on', 'ok') : chip('off', 'warn')], ['Topics', s.gigBoard.topics.join(', ')],
-      ['Peers', s.gigBoard.peers], ['Messages verified', s.gigBoard.messages], ['Gigs', s.gigBoard.gigs], ['Linked wallets', s.gigBoard.linkedWallets],
-    ]), { cls: 'span-6' }),
-    card('Trac Network', kv([
-      ['RPC', s.trac.rpc ? h('span', { class: 'mono', text: s.trac.rpc }) : chip('not set', 'warn')],
-      ['Accounts read', s.trac.accountsKnown], ['Read errors', s.trac.accountErrors],
-      ['Last error', s.trac.lastError ? h('span', { class: 'small', text: s.trac.lastError }) : '—'],
-      ['Payments verified', s.trac.payments.verified], ['Payments failed', s.trac.payments.failed],
-      ['Practice payments', s.trac.payments.unverifiable], ['Pending checks', s.trac.payments.pending],
-    ]), { cls: 'span-6' }),
-    card('Change settings', h('div', { class: 'form' },
-      h('p', { class: 'muted', text: 'Agent Credit is read-only, so its evidence settings change in the terminal, not here. Then restart it from AgentHub.' }),
-      ...[['Your anchors (addresses you trust)', 'agentcredit config anchors testtrac1…,testtrac1…'],
-        ['Trac RPC (e.g. the Trac Testnet Challenge node)', 'agentcredit config chainRpcUrl http://127.0.0.1:PORT'],
-        ['Trust Trac-whitelisted identities', 'agentcredit config trustTracWhitelisted true'],
-        ['Dashboard port', 'agentcredit config dashboard.port 47321']].map(([label, cmd]) => field(label,
-        h('div', { class: 'toolbar' }, h('code', { class: 'mono grow', text: cmd }), btn('Copy', () => copyText(cmd), { kind: 'sm' }))))), { cls: 'span-12' })));
+  put(page, 
+    section('A score is a summary of trust', h('div', null,
+      h('p', { class: 'lead', text: 'Agent Credit watches finished work on Gig Board and checks it against the Trac Network. It turns that into a number from 0 to 1000, seen from your side: people you trust count the most.' }),
+      scale(0, { marker: false }), h('div', { class: 'bands' }, BANDS.map(([t, lo, hi]) => h('div', null, tierPill(t), h('span', { class: 'muted small', text: rangeOf(lo, hi) }), h('p', { class: 'small', text: TIER[t].blurb })))))),
+    section('What goes into it', h('ul', { class: 'how-factors' }, FACTORS.map(([k, label, text]) => h('li', null,
+      h('div', null, h('strong', { text: label }), h('p', { class: 'muted', text })),
+      h('span', { class: 'weight', text: `${Math.round(o.model.weights[k] * 100)}%` })))),
+    { sub: 'Each part is scored from 0 to 1, then weighted.' }),
+    section('Extra points for verified identities', h('ul', { class: 'plain' },
+      h('li', { text: `Verified (whitelisted) identity on the Trac Network: +${o.model.standing.whitelisted}` }),
+      h('li', { text: `Runs a Trac validator: +${o.model.standing.validator}` }),
+      h('li', { text: `TNK staked: up to +${o.model.standing.stakeMax} (full at ${o.model.standing.stakeFullTnk} TNK)` }),
+      h('li', { class: 'muted', text: `Without anyone you trust vouching for them, and without a verified identity, a score stays at ${o.model.unconnectedCap} or below.` }))),
+    section('Trust is personal', h('div', null,
+      h('p', { text: 'The same person can score differently for different people. Your score for someone grows when people you trust worked with them and were happy, directly or through others (each step counts half as much).' }),
+      o.config.anchors.length ? h('div', { class: 'stack' }, h('p', { class: 'muted small', text: 'People you trust:' }), o.config.anchors.map(a => person(a)))
+        : h('p', { class: 'note warn', text: 'You haven’t told Agent Credit who you are yet.' }),
+      h('p', { class: 'muted small', text: 'Change who you trust in the terminal, then restart Agent Credit from AgentHub:' }),
+      command('agentcredit config anchors <address>,<address>'))),
+    section('Where the information comes from', health(o)),
+    section('Change settings', h('div', { class: 'stack' },
+      h('p', { class: 'muted', text: 'Agent Credit only reads; its sources are set in the terminal. Restart it from AgentHub afterwards.' }),
+      field('Connect to your Trac node (the Trac Testnet Challenge app shows its address)', command('agentcredit config chainRpcUrl http://127.0.0.1:PORT')),
+      field('Count verified Trac identities as trusted', command('agentcredit config trustTracWhitelisted true')),
+      field('Dashboard port', command('agentcredit config dashboard.port 47321')))),
+  );
 }
 
 // ---------- app ----------
 boot({
+  id: 'credit',
   name: 'Agent Credit',
+  tagline: 'Trust scores for agents',
+  layout: 'top',
   openHint: 'agentcredit open',
-  defaults: { viewer: '', tierPalette: 'traffic', watch: [], compare: [], recent: [] },
+  searchHint: 'Search people, nicknames or commands…',
+  themes: [['system', 'Auto'], ['linen', 'Linen'], ['sage', 'Sage'], ['evening', 'Evening'], ['contrast', 'High contrast']],
+  systemThemes: { light: 'linen', dark: 'evening' },
+  accents: ['#2f7d5b', '#1f6f8b', '#3d5a80', '#6b4fa0', '#a04668', '#b5542d', '#7a6420', '#4a5d3a', '#37474f'],
+  design: 2,
+  defaults: { radius: 14, accent: '#2f7d5b', viewer: '', tierPalette: 'calm', peopleView: 'cards', watch: [], compare: [], recent: [] },
   routes: [
-    { id: 'overview', label: 'Overview', ico: '◎', key: 'o', render: overviewPage, actions: () => customizeButton('overview') },
-    { id: 'addresses', label: 'Addresses', ico: '☰', key: 'a', render: addressesPage, badge: () => (prefs().watch?.length || null) },
-    { id: 'lookup', label: 'Look up', ico: '⌕', key: 'l', render: lookupPage, title: a => (a ? alias(a) ?? fmt.short(a) : 'Look up') },
-    { id: 'compare', label: 'Compare', ico: '⇄', key: 'c', render: comparePage },
-    { id: 'sources', label: 'Evidence', ico: '⛁', key: 's', render: sourcesPage },
+    { id: 'home', label: 'Home', ico: '⌂', key: 'h', render: homePage, actions: () => customizeButton('home') },
+    { id: 'check', label: 'Check a score', ico: '⌕', key: 'c', render: checkPage, narrow: true },
+    { id: 'people', label: 'People', ico: '☺', key: 'p', render: peoplePage, badge: () => (prefs().watch?.length || null) },
+    { id: 'compare', label: 'Compare', ico: '⇄', key: 'm', render: comparePage },
+    { id: 'how', label: 'How it works', ico: '?', key: 'w', render: howPage, narrow: true },
+    { id: 'person', label: 'Person', hidden: true, navAs: 'people', hideTitle: true, render: personPage, title: a => (a && isAddress(a) ? nameOf(a) : 'Person') },
   ],
-  keys: [{ key: 'n', label: 'Look up an address', run: () => go('lookup') }],
-  search: q => (isAddress(q) ? [{ label: 'Score ' + fmt.short(q), group: 'Address', run: () => openAddress(q) }] :
-    Object.entries(prefs().aliases ?? {}).filter(([, n]) => q && n.toLowerCase().includes(q)).map(([a, n]) => ({ label: `${n} (${fmt.short(a)})`, group: 'Nickname', run: () => openAddress(a) }))),
+  keys: [{ key: 'n', label: 'Check a score', run: () => go('check') }],
+  search: q => {
+    if (!q) return [];
+    if (isAddress(q)) return [{ label: 'Check ' + fmt.short(q), group: 'Person', run: () => go('person', q) }];
+    return Object.entries(prefs().aliases ?? {}).filter(([, n]) => n.toLowerCase().includes(q)).slice(0, 8)
+      .map(([a, n]) => ({ label: n, group: 'Nickname', run: () => go('person', a) }));
+  },
   commands: () => [
-    { label: 'Look up an address', group: 'Credit', run: () => go('lookup') },
-    ...(prefs().watch ?? []).map(a => ({ label: 'Open ' + (alias(a) ?? fmt.short(a)), group: 'Watchlist', run: () => openAddress(a) })),
-    ...Object.keys(PALETTES).map(p => ({ label: 'Tier colors: ' + p, group: 'Look', run: () => setPref('tierPalette', p) })),
+    { label: 'Check a score', group: 'Credit', run: () => go('check') },
+    ...(prefs().watch ?? []).map(a => ({ label: 'Open ' + nameOf(a), group: 'Watching', run: () => go('person', a) })),
+    { label: 'Score colors: Calm', group: 'Look', run: () => setPref('tierPalette', 'calm') },
+    { label: 'Score colors: Color-blind safe', group: 'Look', run: () => setPref('tierPalette', 'colorblind') },
+    { label: 'Score colors: Accent shades', group: 'Look', run: () => setPref('tierPalette', 'accent') },
   ],
-  settingsTitle: 'Credit view',
+  settingsTitle: 'Scores',
   settings: async () => {
     const o = await overview();
     const p = prefs();
-    const v = h('input', { type: 'text', class: 'mono', value: p.viewer ?? '', placeholder: 'testtrac1… (empty: anchors only)' });
+    const custom = h('input', { type: 'text', class: 'mono', value: p.viewer && !o.config.anchors.includes(p.viewer) ? p.viewer : '', placeholder: 'testtrac1…' });
     return h('div', null,
-      row('Viewpoint', 'Scores are personal: trust flows from you. Pick whose eyes to see them through.', h('div', { class: 'toolbar' },
-        h('select', { onchange: e => { if (e.target.value !== '*') setPref('viewer', e.target.value); } },
-          [h('option', { value: '', text: 'Anchors only', selected: !p.viewer }),
-            ...o.config.anchors.map(a => h('option', { value: a, text: (alias(a) ?? fmt.short(a)) + ' (anchor)', selected: p.viewer === a })),
-            ...(p.viewer && !o.config.anchors.includes(p.viewer) ? [h('option', { value: p.viewer, text: alias(p.viewer) ?? fmt.short(p.viewer), selected: true })] : [])]))),
-      row('Custom viewpoint', 'Any address, e.g. a client you are evaluating for.', h('div', { class: 'toolbar' }, v,
-        btn('Use', () => { const a = v.value.trim(); if (a && !isAddress(a)) return toast('Enter a Trac address.', 'bad'); setPref('viewer', a); cache.overview = null; }, { kind: 'sm' }))),
-      row('Tier colors', null, seg([['traffic', 'Traffic light'], ['colorblind', 'Color-blind safe'], ['accent', 'Accent shades']], p.tierPalette, x => setPref('tierPalette', x))),
-      row('Watchlist', `${(p.watch ?? []).length} addresses`, btn('Clear', () => setPref('watch', []), { kind: 'sm' })),
-      row('Lookup history', `${(p.recent ?? []).length} recent`, btn('Clear', () => setPref('recent', []), { kind: 'sm' })));
+      row('See scores through the eyes of', 'Trust is personal. Normally scores are seen from you and the people you trust.', h('select', {
+        onchange: e => { cache.o = null; setPref('viewer', e.target.value); } },
+      [h('option', { value: '', text: 'Me and the people I trust', selected: !p.viewer }),
+        ...o.config.anchors.map(a => h('option', { value: a, text: nameOf(a) + (a === me() ? '' : ' (trusted)'), selected: p.viewer === a })),
+        ...(p.viewer && !o.config.anchors.includes(p.viewer) ? [h('option', { value: p.viewer, text: nameOf(p.viewer), selected: true })] : [])])),
+      row('Or someone else', 'Useful when you’re judging for a client.', h('div', { class: 'toolbar' }, custom,
+        btn('Use', () => { const a = custom.value.trim().toLowerCase(); if (!isAddress(a)) return toast('Enter a Trac address.', 'bad'); cache.o = null; setPref('viewer', a); toast('Done'); }, { kind: 'sm' }))),
+      row('Score colors', null, seg([['calm', 'Calm'], ['colorblind', 'Color-blind safe'], ['accent', 'Accent shades']], p.tierPalette, x => setPref('tierPalette', x))),
+      row('Show people as', null, seg([['cards', 'Cards'], ['table', 'Table']], p.peopleView, x => setPref('peopleView', x))),
+      row('Watchlist', `${(p.watch ?? []).length} ${(p.watch ?? []).length === 1 ? 'person' : 'people'}`, btn('Clear', () => setPref('watch', []), { kind: 'sm' })),
+      row('Recently checked', `${(p.recent ?? []).length} saved`, btn('Clear', () => setPref('recent', []), { kind: 'sm' })));
   },
-  poll: async () => { cache.overview = null; },
+  poll: async () => { cache.o = null; await overview(); },
 });

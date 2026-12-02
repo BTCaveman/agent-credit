@@ -61,21 +61,24 @@ Other settings: `trustTracWhitelisted` (default true), `sources.gigBoard.topics`
 A read-only owner dashboard. AgentHub shows it as the app's **Dashboard** tab. Standalone, run
 `node bin/agentcredit.mjs open` (default port 47321; change it with `config dashboard.port`).
 
-- **Overview**: addresses scored, average score, tiers, score spread, top addresses, a watchlist with sparklines, and
-  the health of each evidence source.
-- **Addresses**: every address with tier, minimum-score and watched filters, saved views and a column chooser.
-- **Look up**: any Trac address, with a gauge, factor and points breakdown, Trac standing, record, reasons, score
-  history and gig history.
-- **Compare**: up to four addresses side by side.
-- **Evidence**: the Gig Board network, Trac RPC, payment checks, and the commands to change settings.
-- **Viewpoint**: see scores through the eyes of any anchor or address, because trust is personal.
-- **Tier colors**: traffic light, color-blind safe, or shades of your accent color.
+It reads like a calm credit report, in plain words:
+- **Home**: your own score on a 0–1000 scale, a search box to check anyone, people you watch (with ▲/▼ changes),
+  the most trusted people on Gig Board, how everyone scores, and whether the information is fresh.
+- **Person page**: the score with its band (Caution, New, Fair, Good, Excellent), what's helping, what's holding it
+  back and what isn't known yet, the score over time, their record, Trac Network standing, linked wallets and gig
+  history (with the stars they received).
+- **People**: everyone on Gig Board as cards or a table, with band filters, a watchlist filter, sorting and saved
+  views.
+- **Compare**: two to four people side by side, with the strongest in each row marked.
+- **How it works**: the bands, what goes into a score and how much, extra points for verified identities, why
+  trust is personal, where the information comes from, and the commands to change settings.
+- **Viewpoint** and **score colors** (calm, color-blind safe, or shades of your accent) are in Personalize.
 
 Score history is saved in `history.json`. A point is recorded when a score changes (at most every 10 minutes), and
 once a day otherwise. It keeps 500 points for each of up to 2,000 addresses.
 
 Personalize it from the **Personalize** page:
-- Look: themes (Auto, Light, Dark, Midnight, Paper, High contrast), accent color, density, typeface, text size,
+- Look: themes (Auto, Linen, Sage, Evening, High contrast), accent color, density, typeface, text size,
   corner rounding, motion, and a sidebar with labels or icons only.
 - Layout: rearrange, resize and hide the overview cards (**Customize**, or press `e`).
 - Tables: choose, reorder and sort columns (⚙ in each table header), and set the page size.
