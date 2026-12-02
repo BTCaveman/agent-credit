@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// agentcredit start | stop | status | health | mcp | config [key value] | version   [--data DIR]
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { CreditService, loadConfig, privateDir } from '../src/service.mjs';
+import { serveApi, readControl, callApi } from '../src/api.mjs';
+
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const argv = process.argv.slice(2);
+const flag = name => {
+  const i = argv.indexOf('--' + name);
+  return i === -1 ? undefined : argv[i + 1];
+};
+const data = resolve(flag('data') ?? process.env.AGENT_CREDIT_DATA ?? join(homedir(), '.agent-credit'));
+const out = value => process.stdout.write(JSON.stringify(value, null, 2) + '\n');
+const port = () => loadConfig(data).api.port;
+
+async function isRunning() {
+  try {
+    const health = await callApi(port(), '/health', { timeoutMs: 2000 });
+    return health.app === 'agent-credit';
+  } catch { return false; }
+}
+
+async function start() {
+  privateDir(data);
+  if (await isRunning()) throw new Error('Agent Credit is already running.');
+  const config = loadConfig(data);
+  const service = new CreditService({ data, config });
+  let api;
+  let stopping = false;
+  const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
+    console.log('Stopping Agent Credit…');
+    setTimeout(() => process.exit(0), 5000).unref();
+    await api?.close().catch(() => {});
+    await service.stop().catch(() => {});
+    process.exit(0);
+  };
+  // Serve first, so a port conflict fails fast before joining the network.
+  api = await serveApi(service, { data, port: config.api.port, onShutdown: shutdown });
+  await service.start();
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  console.log(`Agent Credit ${VERSION} running. API http://127.0.0.1:${config.api.port} (read-only). ` +
+    `Gig Board topics: ${config.sources.gigBoard.topics.join(', ')}. Trac RPC: ${config.chainRpcUrl ?? 'not set'}.`);
+}
+
+async function status() {
+  if (!(await isRunning())) return { running: false, version: VERSION, data, port: port() };
+  return { running: true, version: VERSION, data, port: port(), ...(await callApi(port(), '/v1/sources')) };
+}
+
+async function main() {
+  const [command, sub] = argv;
+  switch (command) {
+    case 'start': return start();
+    case 'stop': {
+      const control = readControl(data);
+      if (!control || !(await isRunning())) return out({ stopped: true, wasRunning: false });
+      await fetch(`http://127.0.0.1:${control.port}/v1/shutdown`, {
+        method: 'POST', headers: { authorization: 'Bearer ' + control.token }, signal: AbortSignal.timeout(5000),
+      }).catch(() => {});
+      const alive = () => { try { process.kill(control.pid, 0); return true; } catch { return false; } };
+      for (let i = 0; i < 50 && alive(); i++) await delay(200);
+      const stopped = !alive();
+      out({ stopped });
+      return process.exit(stopped ? 0 : 1);
+    }
+    case 'status': return out(await status());
+    case 'health': {
+      const s = await status();
+      out({ running: s.running, peers: s.gigBoard?.peers ?? 0 });
+      return process.exit(s.running ? 0 : 1);
+    }
+    case 'mcp': {
+      const { runMcp } = await import('../src/mcp.mjs');
+      return runMcp({ port: port(), version: VERSION });
+    }
+    case 'config': {
+      privateDir(data);
+      const file = join(data, 'config.json');
+      const saved = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+      if (sub) {
+        const value = argv[2];
+        if (value === undefined) throw new Error('Usage: agentcredit config <key.path> <value>');
+        const keys = sub.split('.');
+        let target = saved;
+        for (const key of keys.slice(0, -1)) target = target[key] ??= {};
+        target[keys.at(-1)] = /^\d+$/.test(value) ? Number(value) : value === 'null' ? null : value;
+        writeFileSync(file, JSON.stringify(saved, null, 2), { mode: 0o600 });
+      }
+      return out(loadConfig(data));
+    }
+    case 'version': return out({ version: VERSION });
+    default:
+      console.log('Usage: agentcredit start|stop|status|health|mcp|config [key value]|version [--data DIR]');
+      if (command) process.exit(2);
+  }
+}
+
+main().catch(error => {
+  console.error(error.message);
+  process.exit(1);
+});

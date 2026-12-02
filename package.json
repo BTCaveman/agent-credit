@@ -1,0 +1,25 @@
+{
+  "name": "agent-credit",
+  "version": "0.1.0",
+  "description": "Credit scores for agents and their Trac addresses, built from verified on-chain and peer-to-peer records. Other apps can query it locally.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "agentcredit": "./bin/agentcredit.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "b4a": "1.8.1",
+    "hyperdht": "6.29.6",
+    "hyperswarm": "4.14.2",
+    "trac-msb": "https://codeload.github.com/Trac-Systems/main_settlement_bus/tar.gz/fabc69d2556ee3633acd387b54c32454402636aa",
+    "trac-wallet": "2.1.3"
+  }
+}

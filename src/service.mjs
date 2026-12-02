@@ -1,0 +1,316 @@
+// CreditService: collects evidence and computes credit scores.
+//   - Gig Board: joins its peer-to-peer topics as an ordinary peer and verifies every signed message itself.
+//   - Trac Network: reads whitelist, validator and stake data, and checks that escrows were really claimed.
+// Everything it serves is read-only. It holds no wallet and never moves money.
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Board, units } from './vendor/board.mjs';
+import { verifyMessage, isAddress } from './vendor/protocol.mjs';
+import { Gossip } from './p2p.mjs';
+import { Chain } from './chain.mjs';
+import { CreditModel, STANDING } from './credit.mjs';
+
+const HOUR = 3_600_000;
+const MAX_FUTURE_MS = 10 * 60_000;
+const MAX_MESSAGES_PER_GIG = 1000;
+const MAX_LINKS_PER_AUTHOR = 20;
+const SETTLEMENT_RECHECK_MS = 6 * HOUR;
+const SETTLEMENT_FINAL = new Set(['verified', 'failed']);
+const CHAIN_TTL_MS = 6 * HOUR;
+const CHAIN_ERROR_TTL_MS = 30 * 60_000;
+const VERIFIABLE_RAIL = 'trac-htlc'; // practice (mock) payments live in a local file and cannot be checked from outside
+
+export const DEFAULTS = Object.freeze({
+  api: { port: 47320 },
+  anchors: [],               // addresses you trust (put your own Gig Board address here)
+  chainRpcUrl: null,         // Trac Network RPC, e.g. the Trac Testnet Challenge node
+  trustTracWhitelisted: true,
+  sources: { gigBoard: { enabled: true, topics: ['testnet:mock', 'testnet:trac-htlc'] } },
+});
+
+export function privateDir(path) {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  try { chmodSync(path, 0o700); } catch {}
+  return path;
+}
+
+export function writeJsonPrivate(file, value) {
+  const tmp = file + '.tmp';
+  writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+const readJson = (file, fallback) => {
+  try { return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : fallback; } catch { return fallback; }
+};
+
+export function loadConfig(data) {
+  const saved = readJson(join(data, 'config.json'), {});
+  const config = {
+    ...DEFAULTS, ...saved, api: { ...DEFAULTS.api, ...saved.api },
+    sources: { gigBoard: { ...DEFAULTS.sources.gigBoard, ...saved.sources?.gigBoard } },
+  };
+  // The CLI stores values as strings; accept comma-separated lists.
+  for (const list of [['anchors'], ['sources', 'gigBoard', 'topics']]) {
+    const holder = list.slice(0, -1).reduce((o, k) => o[k], config);
+    const key = list.at(-1);
+    if (typeof holder[key] === 'string') holder[key] = holder[key].split(',').map(x => x.trim()).filter(Boolean);
+  }
+  if (typeof config.trustTracWhitelisted === 'string') config.trustTracWhitelisted = config.trustTracWhitelisted !== 'false';
+  return config;
+}
+
+export class CreditService {
+  constructor({ data, config = loadConfig(data), bootstrap, gossip = true, fetchImpl }) {
+    this.data = privateDir(data);
+    this.config = config;
+    this.bootstrap = bootstrap;
+    this.useGossip = gossip;
+    this.fetchImpl = fetchImpl;
+    this.board = new Board();
+    this.messagesFile = join(data, 'messages.jsonl');
+    this.settlementsFile = join(data, 'settlements.json');
+    this.chainFile = join(data, 'chain.json');
+    this.settlements = readJson(this.settlementsFile, {});
+    this.chainData = readJson(this.chainFile, {});
+    this.version = 0;          // bumps when evidence changes, to refresh cached models
+    this.models = new Map();   // viewer key -> { key, model }
+    this.gossips = [];
+    this.startedAt = Date.now();
+    this.#load();
+  }
+
+  #load() {
+    if (!existsSync(this.messagesFile)) return;
+    for (const line of readFileSync(this.messagesFile, 'utf8').split('\n')) {
+      if (!line) continue;
+      try { this.board.add(verifyMessage(JSON.parse(line))); } catch {}
+    }
+  }
+
+  async start() {
+    if (this.useGossip && this.config.sources.gigBoard.enabled) {
+      for (const network of this.config.sources.gigBoard.topics) {
+        const gossip = new Gossip({ network, bootstrap: this.bootstrap, ingest: raw => this.ingest(raw, { remote: true }), history: () => this.board.recent() });
+        await gossip.start();
+        this.gossips.push(gossip);
+      }
+    }
+    const background = () => {
+      this.verifySettlements().catch(() => {});
+      this.refreshChain({ addresses: this.boardAddresses(), limit: 50 }).catch(() => {});
+    };
+    this.timer = setInterval(background, 5 * 60_000);
+    this.timer.unref?.();
+    background();
+    return this;
+  }
+
+  async stop() {
+    clearInterval(this.timer);
+    await Promise.all(this.gossips.map(g => g.stop().catch(() => {})));
+  }
+
+  /** Verify and store a Gig Board message. */
+  ingest(raw, { remote = false } = {}) {
+    const message = verifyMessage(raw);
+    if (remote) {
+      if (message.at > Date.now() + MAX_FUTURE_MS) throw new Error('Message is dated in the future.');
+      if (message.type === 'link') {
+        if (this.board.linkMessages.filter(m => m.author === message.author).length >= MAX_LINKS_PER_AUTHOR) throw new Error('Too many link messages.');
+      } else {
+        const gigId = message.type === 'gig' ? message.id : message.body.gig;
+        if ((this.board.byGig.get(gigId)?.size ?? 0) >= MAX_MESSAGES_PER_GIG) throw new Error('Too many messages for this gig.');
+      }
+    }
+    const added = this.board.add(message);
+    if (added) {
+      appendFileSync(this.messagesFile, JSON.stringify(message) + '\n', { mode: 0o600 });
+      this.version++;
+    }
+    return { added, message };
+  }
+
+  #chain() {
+    if (!this.config.chainRpcUrl) return null;
+    return new Chain({ url: this.config.chainRpcUrl, ...(this.fetchImpl && { fetchImpl: this.fetchImpl }) });
+  }
+
+  boardAddresses() {
+    const all = new Set(this.board.links.keys());
+    for (const g of this.board.gigs.values()) {
+      all.add(g.client);
+      for (const b of g.bids) all.add(b.worker);
+      if (g.award) all.add(g.award.worker);
+    }
+    return [...all];
+  }
+
+  /** Read Trac account standing for addresses (cached 6 hours; failures retried after 30 minutes). */
+  async refreshChain({ addresses = [], limit = 20 } = {}) {
+    const chain = this.#chain();
+    if (!chain) throw new Error('No Trac RPC set. Run: agentcredit config chainRpcUrl http://127.0.0.1:PORT');
+    let fetched = 0;
+    for (const address of [...new Set(addresses)].filter(isAddress)) {
+      if (fetched >= limit) break;
+      const known = this.chainData[address];
+      if (known && Date.now() - known.checkedAt < (known.error ? CHAIN_ERROR_TTL_MS : CHAIN_TTL_MS)) continue;
+      fetched++;
+      let entry;
+      try { entry = { ...(await chain.account(address)), checkedAt: Date.now() }; } catch (error) { entry = { error: error.message, checkedAt: Date.now() }; }
+      this.chainData[address] = entry;
+      this.version++;
+    }
+    if (fetched) writeJsonPrivate(this.chainFile, this.chainData);
+    return { fetched };
+  }
+
+  /** Check on the Trac Network that completed gigs were really paid. Practice-rail gigs cannot be checked. */
+  async verifySettlements({ limit = 25 } = {}) {
+    if (this.verifying) return { checked: 0 };
+    this.verifying = true;
+    let checked = 0;
+    let changed = false;
+    try {
+      const chain = this.#chain();
+      for (const g of this.board.gigs.values()) {
+        if (checked >= limit) break;
+        if (g.state !== 'completed') continue;
+        const previous = this.settlements[g.id];
+        if (previous && (SETTLEMENT_FINAL.has(previous.status) || previous.status === 'unverifiable' ||
+          Date.now() - previous.checkedAt < SETTLEMENT_RECHECK_MS)) continue;
+        let record;
+        if (g.award.rail !== VERIFIABLE_RAIL) record = { status: 'unverifiable', reason: `Paid on the "${g.award.rail}" rail, which cannot be checked on the Trac Network.` };
+        else if (!chain) continue;
+        else {
+          checked++;
+          try {
+            const onChain = await chain.htlc(g.award.lockId);
+            const problems = onChain ? escrowMismatches(g, onChain) : [];
+            if (!onChain) record = { status: 'missing', reason: 'No escrow with this lock ID on the Trac Network.' };
+            else if (problems.length) record = { status: 'failed', reason: problems.join(' ') };
+            else if (onChain.status === 'CLAIMED') record = { status: 'verified' };
+            else if (onChain.status === 'REFUNDED') record = { status: 'failed', reason: 'The escrow was refunded to the client, not paid.' };
+            else record = { status: 'pending', reason: `Escrow is ${onChain.status}.` };
+          } catch (error) {
+            record = { status: 'error', reason: error.message };
+          }
+        }
+        this.settlements[g.id] = { ...record, checkedAt: Date.now() };
+        this.version++;
+        changed = true;
+      }
+    } finally {
+      this.verifying = false;
+      if (changed) writeJsonPrivate(this.settlementsFile, this.settlements);
+    }
+    return { checked };
+  }
+
+  #standing(address) {
+    let best = null;
+    for (const candidate of [address, ...this.board.linksOf(address)]) {
+      const a = this.chainData[candidate];
+      if (!a || a.error) continue;
+      const s = { whitelisted: a.isWhitelisted, validator: a.isValidator, indexer: a.isIndexer, stakedTnk: a.stakedTnk,
+        ...(candidate !== address && { via: candidate }), checkedAt: new Date(a.checkedAt).toISOString() };
+      const rank = x => (x.validator ? 4 : 0) + (x.whitelisted ? 2 : 0) + Math.min(1, x.stakedTnk ?? 0);
+      if (!best || rank(s) > rank(best)) best = s;
+    }
+    return best;
+  }
+
+  /** Scoring model from a viewpoint: the configured anchors plus the caller (`viewer`), if given. */
+  model(viewer, now) {
+    const anchors = [...new Set([...(this.config.anchors ?? []), ...(viewer ? [viewer] : [])].filter(isAddress))];
+    const minute = Math.floor((now ?? Date.now()) / 60_000);
+    const key = `${this.version}:${anchors.join(',')}:${this.config.trustTracWhitelisted !== false}:${minute}`;
+    const cacheKey = viewer ?? '';
+    if (now === undefined && this.models.get(cacheKey)?.key === key) return this.models.get(cacheKey).model;
+    const seeds = new Map();
+    if (this.config.trustTracWhitelisted !== false) {
+      for (const [address, account] of Object.entries(this.chainData)) {
+        if (account.isWhitelisted) seeds.set(this.board.links.get(address) ?? address, STANDING.seedTrust);
+      }
+    }
+    const model = new CreditModel(this.board, {
+      anchors, seeds, now: now ?? Date.now(), standing: address => this.#standing(address),
+      verified: gig => this.settlements[gig]?.status === 'verified',
+    });
+    if (now === undefined) {
+      if (this.models.size > 50) this.models.clear();
+      this.models.set(cacheKey, { key, model });
+    }
+    return model;
+  }
+
+  /** Full score with reasons. Refreshes the address's chain standing first when it is stale. */
+  async score({ address, viewer, now } = {}) {
+    if (!isAddress(address)) throw new Error('Pass a Trac address.');
+    if (viewer !== undefined && viewer !== null && !isAddress(viewer)) throw new Error('viewer must be a Trac address.');
+    if (now !== undefined && !Number.isFinite(now)) throw new Error('now must be a time in milliseconds.');
+    let chainError;
+    try { await this.refreshChain({ addresses: [address, ...this.board.linksOf(address)] }); } catch (error) { chainError = error.message; }
+    return {
+      ...this.model(viewer ?? undefined, now).score(address), viewer: viewer ?? null,
+      linkedWallets: this.board.linksOf(address), ...(chainError && { chainError }),
+      source: 'agent-credit',
+      note: 'Seen from the viewer and the configured anchors: trust flows along completed, verified gigs and from ' +
+        'Trac-whitelisted identities. A guide for deciding, not a guarantee.',
+    };
+  }
+
+  /** Short scores for many addresses, from cached evidence (no network calls). */
+  scores({ addresses = [], viewer } = {}) {
+    if (!Array.isArray(addresses) || addresses.length > 200) throw new Error('Pass up to 200 addresses.');
+    if (viewer !== undefined && viewer !== null && !isAddress(viewer)) throw new Error('viewer must be a Trac address.');
+    const model = this.model(viewer ?? undefined);
+    const out = {};
+    for (const address of addresses) if (isAddress(address)) out[address] = model.brief(address);
+    return { viewer: viewer ?? null, scores: out, source: 'agent-credit' };
+  }
+
+  /** Addresses seen on the board with their short scores, best first. */
+  addresses({ limit = 50, viewer } = {}) {
+    const model = this.model(viewer ?? undefined);
+    return this.boardAddresses().map(address => ({ address, ...model.brief(address), linked: this.board.linksOf(address).length }))
+      .sort((a, b) => b.score - a.score).slice(0, Math.min(200, Math.max(1, Number(limit) || 50)));
+  }
+
+  sources() {
+    const settled = Object.values(this.settlements);
+    const chain = Object.values(this.chainData);
+    return {
+      gigBoard: {
+        enabled: this.config.sources.gigBoard.enabled, topics: this.config.sources.gigBoard.topics,
+        peers: this.gossips.reduce((n, g) => n + g.peerCount, 0), messages: this.board.messages.size,
+        gigs: this.board.gigs.size, linkedWallets: this.board.links.size,
+      },
+      trac: {
+        rpc: this.config.chainRpcUrl ?? null,
+        accountsKnown: chain.filter(a => !a.error).length, accountErrors: chain.filter(a => a.error).length,
+        lastError: chain.filter(a => a.error).sort((a, b) => b.checkedAt - a.checkedAt)[0]?.error ?? null,
+        payments: {
+          verified: settled.filter(s => s.status === 'verified').length,
+          failed: settled.filter(s => s.status === 'failed').length,
+          unverifiable: settled.filter(s => s.status === 'unverifiable').length,
+          pending: settled.filter(s => ['pending', 'missing', 'error'].includes(s.status)).length,
+        },
+      },
+      anchors: this.config.anchors, trustTracWhitelisted: this.config.trustTracWhitelisted !== false,
+    };
+  }
+}
+
+/** Ways an on-chain escrow fails to match the gig's award (status not included). Same rules as Gig Board. */
+export function escrowMismatches(g, onChain) {
+  const a = g.award;
+  const problems = [];
+  if (onChain.claimRecipientAddress !== a.worker) problems.push('Escrow pays a different address than the awarded worker.');
+  if (onChain.lockerAddress && onChain.lockerAddress !== g.client) problems.push('Escrow was locked by someone other than the client.');
+  if (units(onChain.amount) < units(a.amount)) problems.push(`Escrow holds ${onChain.amount} TNK, less than the awarded ${a.amount}.`);
+  if (onChain.hashLock !== a.hashLock) problems.push('Escrow hash lock differs from the award.');
+  if (String(onChain.refundEpoch) !== a.refundEpoch) problems.push('Escrow refund epoch differs from the award.');
+  if (onChain.metadata !== g.id) problems.push(onChain.metadata ? 'Escrow is tagged with a different gig.' : 'Escrow carries no gig tag.');
+  return problems;
+}

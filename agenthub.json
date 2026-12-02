@@ -1,0 +1,71 @@
+{
+  "spec": 1,
+  "id": "agent-credit",
+  "name": "Agent Credit",
+  "version": "0.1.0",
+  "description": "Credit scores for agents and their Trac addresses, from verified Gig Board history and the Trac Network. Other apps can read them locally.",
+  "toolPrefix": "credit",
+  "license": "MIT",
+  "source": {
+    "type": "github",
+    "repo": "OWNER/agent-credit",
+    "tag": "v0.1.0",
+    "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
+  },
+  "runtime": {
+    "node": ">=22.13",
+    "install": "npm-ci"
+  },
+  "paths": {
+    "data": "{home}/.agent-credit",
+    "config": "{data}/config.json"
+  },
+  "skill": "SKILL.md",
+  "icon": "assets/icon.svg",
+  "run": {
+    "start": {
+      "argv": ["{node}", "{app}/bin/agentcredit.mjs", "start", "--data", "{data}"],
+      "mode": "foreground"
+    },
+    "stop": {
+      "argv": ["{node}", "{app}/bin/agentcredit.mjs", "stop", "--data", "{data}"]
+    },
+    "status": {
+      "argv": ["{node}", "{app}/bin/agentcredit.mjs", "status", "--data", "{data}"],
+      "json": true,
+      "running": "running"
+    },
+    "logs": { "captured": true },
+    "health": {
+      "argv": ["{node}", "{app}/bin/agentcredit.mjs", "health", "--data", "{data}"],
+      "expect": "running"
+    }
+  },
+  "mcp": {
+    "transport": "stdio",
+    "argv": ["{node}", "{app}/bin/agentcredit.mjs", "mcp", "--data", "{data}"],
+    "startsApp": false
+  },
+  "permissions": {
+    "network": ["p2p", "localhost", "node1.hyperdht.org", "node2.hyperdht.org", "node3.hyperdht.org"],
+    "money": false,
+    "moneyTools": [],
+    "files": [],
+    "processes": [],
+    "installScripts": []
+  },
+  "tabs": [
+    { "id": "addresses", "label": "Addresses" }
+  ],
+  "panels": [
+    { "type": "kv", "title": "Evidence sources", "wide": true, "source": { "tool": "credit_panel", "args": { "name": "status" }, "path": "panel" } },
+    { "type": "table", "title": "Addresses on Gig Board", "tab": "addresses", "wide": true, "source": { "tool": "credit_panel", "args": { "name": "addresses" }, "path": "panel" } }
+  ],
+  "install": {
+    "agentGuide": "docs/INSTALL-AGENT.md",
+    "checks": [
+      { "label": "Agent Credit answers", "argv": ["{node}", "{app}/bin/agentcredit.mjs", "version"], "expect": "version" }
+    ]
+  },
+  "compatibility": { "agentHub": ">=0.2.2" }
+}

@@ -1,0 +1,78 @@
+// Stdio MCP server. Every tool reads from the running Agent Credit over its local API.
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { callApi } from './api.mjs';
+
+const address = { type: 'string', description: 'Trac address, e.g. testtrac1...' };
+const viewer = { type: 'string', description: 'Score from this address\'s point of view (usually the user\'s own Gig Board address). Optional.' };
+const read = { readOnlyHint: true, openWorldHint: false };
+const q = params => {
+  const s = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+  return s.size ? '?' + s : '';
+};
+
+// [name, description, properties, required, path(args)]
+export const TOOLS = [
+  ['credit_score', 'Credit score 0-1000 of a Trac address with tier, factors, Trac chain standing, linked wallets and plain reasons. Built from verified Gig Board history and the Trac Network. A guide, not a guarantee.',
+    { address, viewer }, ['address'], a => `/v1/score/${encodeURIComponent(a.address)}${q({ viewer: a.viewer })}`],
+  ['credit_scores', 'Short scores (score, tier, capped) for up to 200 addresses at once, from cached evidence.',
+    { addresses: { type: 'array', items: { type: 'string' }, maxItems: 200 }, viewer }, ['addresses'],
+    a => `/v1/scores${q({ addresses: (a.addresses ?? []).join(','), viewer: a.viewer })}`],
+  ['credit_addresses', 'Addresses seen on Gig Board with their short scores, best first.',
+    { limit: { type: 'integer', minimum: 1, maximum: 200 }, viewer }, [], a => `/v1/addresses${q({ limit: a.limit, viewer: a.viewer })}`],
+  ['credit_sources', 'Where the evidence comes from and how healthy each source is: Gig Board peers and messages, Trac RPC, verified payments, anchors.',
+    {}, [], () => '/v1/sources'],
+];
+
+export async function panel(port, name) {
+  if (name === 'status') {
+    const s = await callApi(port, '/v1/sources');
+    return { panel: {
+      lead: { value: s.gigBoard.messages, caption: 'Gig Board messages verified' },
+      items: [
+        { label: 'Gig Board peers', value: s.gigBoard.peers }, { label: 'Gigs seen', value: s.gigBoard.gigs },
+        { label: 'Linked wallets', value: s.gigBoard.linkedWallets },
+        { label: 'Trac RPC', value: s.trac.rpc ?? 'not set (agentcredit config chainRpcUrl ...)', mono: !!s.trac.rpc },
+        { label: 'Accounts read from Trac', value: s.trac.accountsKnown },
+        { label: 'Payments verified on chain', value: s.trac.payments.verified },
+        { label: 'Practice payments (not checkable)', value: s.trac.payments.unverifiable },
+        { label: 'Anchors', value: s.anchors.length ? s.anchors.map(a => a.slice(0, 14) + '…').join(', ') : 'none: add your own address' },
+      ],
+    } };
+  }
+  if (name === 'addresses') {
+    const { addresses } = await callApi(port, '/v1/addresses?limit=50');
+    const tone = { risky: 'bad', unproven: undefined, established: 'ok', good: 'ok', excellent: 'ok' };
+    return { panel: {
+      columns: [{ key: 'address', label: 'Address', format: 'mono' }, { key: 'score', label: 'Score', align: 'end' },
+        { key: 'tier', label: 'Tier', format: 'chip' }, { key: 'linked', label: 'Linked', align: 'end' }],
+      rows: addresses.map(a => ({ address: a.address.slice(0, 18) + '…', score: a.score, tier: { text: a.tier, tone: tone[a.tier] }, linked: a.linked })),
+      empty: 'No Gig Board activity seen yet.',
+    } };
+  }
+  throw new Error('Unknown panel.');
+}
+
+export async function runMcp({ port, version }) {
+  const server = new Server({ name: 'agent-credit', version }, { capabilities: { tools: {} } });
+  const all = [...TOOLS, ['credit_panel', 'Data for the AgentHub page panels. Agents can ignore this tool.',
+    { name: { type: 'string', enum: ['status', 'addresses'] } }, ['name'], null]];
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: all.map(([name, description, properties, required]) => ({
+      name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: read,
+    })),
+  }));
+  server.setRequestHandler(CallToolRequestSchema, async request => {
+    const tool = all.find(([name]) => name === request.params.name);
+    if (!tool) return { isError: true, content: [{ type: 'text', text: 'Unknown tool.' }] };
+    const args = request.params.arguments ?? {};
+    try {
+      const result = tool[0] === 'credit_panel' ? await panel(port, args.name) : await callApi(port, tool[4](args));
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: error.message }] };
+    }
+  });
+  await server.connect(new StdioServerTransport());
+}
