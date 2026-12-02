@@ -56,6 +56,43 @@ node bin/agentcredit.mjs start
 Other settings: `trustTracWhitelisted` (default true), `sources.gigBoard.topics` (default
 `testnet:mock,testnet:trac-htlc`), `api.port` (default 47320).
 
+## Dashboard
+
+A read-only owner dashboard. AgentHub shows it as the app's **Dashboard** tab. Standalone, run
+`node bin/agentcredit.mjs open` (default port 47321; change it with `config dashboard.port`).
+
+- **Overview**: addresses scored, average score, tiers, score spread, top addresses, a watchlist with sparklines, and
+  the health of each evidence source.
+- **Addresses**: every address with tier, minimum-score and watched filters, saved views and a column chooser.
+- **Look up**: any Trac address, with a gauge, factor and points breakdown, Trac standing, record, reasons, score
+  history and gig history.
+- **Compare**: up to four addresses side by side.
+- **Evidence**: the Gig Board network, Trac RPC, payment checks, and the commands to change settings.
+- **Viewpoint**: see scores through the eyes of any anchor or address, because trust is personal.
+- **Tier colors**: traffic light, color-blind safe, or shades of your accent color.
+
+Score history is recorded hourly, or when a score changes, in `history.json` (500 points per address).
+
+Personalize it from the **Personalize** page:
+- Look: themes (Auto, Light, Dark, Midnight, Paper, High contrast), accent color, density, typeface, text size,
+  corner rounding, motion, and a sidebar with labels or icons only.
+- Layout: rearrange, resize and hide the overview cards (**Customize**, or press `e`).
+- Tables: choose, reorder and sort columns (⚙ in each table header), and set the page size.
+- Saved views (named filter sets), nicknames for any address, pins and a watchlist.
+- Data display: relative or absolute times, short or full addresses (or nicknames), decimals, refresh rate and the
+  start page.
+- Keyboard: `⌘K`/`Ctrl K` opens a command palette, `?` lists the shortcuts, and `g` + a letter jumps to a page.
+- Export, import or reset all of it as JSON.
+
+Settings are saved in `dashboard-prefs.json` (0600) in the data folder, so they follow the app, not the browser.
+
+Security:
+- Serves only `127.0.0.1` and refuses requests for any other host name.
+- Opens only through a one-time link that expires in 60 seconds. AgentHub requests it for you, or run `agentcredit open`.
+- The session token is never a cookie, so other sites cannot act through it.
+- A strict content security policy blocks inline and outside scripts.
+- Peer data is always shown as text, never run as HTML.
+
 ## Limitations
 
 - **Starts empty.** On a new board nobody is connected to the viewer, so most addresses are unproven.

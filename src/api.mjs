@@ -4,7 +4,8 @@
 //   GET /v1/scores?addresses=<a>,<b>,...&viewer=<address>     (up to 200)
 //   GET /v1/sources
 //   GET /v1/addresses?limit=50&viewer=<address>
-// Shutdown needs the bearer token in control.json (0600), which only this user can read.
+// Shutdown and dashboard sign-in links (POST /v1/ticket) need the bearer token in control.json (0600), which only
+// this user can read.
 // Requests whose Host header is not this loopback address are refused, so a web page cannot read scores through
 // DNS rebinding. No CORS headers are sent, so browsers cannot read responses cross-origin either.
 import { createServer } from 'node:http';
@@ -15,7 +16,7 @@ import { writeJsonPrivate } from './service.mjs';
 
 const controlFile = data => join(data, 'control.json');
 
-export async function serveApi(service, { data, port, onShutdown }) {
+export async function serveApi(service, { data, port, onShutdown, onTicket }) {
   const token = randomBytes(32).toString('base64url');
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const server = createServer(async (req, res) => {
@@ -26,10 +27,14 @@ export async function serveApi(service, { data, port, onShutdown }) {
     if (!allowedHosts.has(req.headers.host ?? '')) return reply(403, { error: 'Forbidden host.' });
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
     try {
-      if (req.method === 'POST' && url.pathname === '/v1/shutdown') {
+      if (req.method === 'POST' && (url.pathname === '/v1/shutdown' || url.pathname === '/v1/ticket')) {
         const auth = Buffer.from(req.headers.authorization ?? '');
         const want = Buffer.from('Bearer ' + token);
         if (auth.length !== want.length || !timingSafeEqual(auth, want)) return reply(401, { error: 'Unauthorized.' });
+        if (url.pathname === '/v1/ticket') {
+          if (!onTicket) return reply(404, { error: 'The dashboard is off.' });
+          return reply(200, onTicket());
+        }
         reply(200, { stopping: true });
         return onShutdown?.();
       }

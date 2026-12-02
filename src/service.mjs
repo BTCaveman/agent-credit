@@ -22,6 +22,7 @@ const VERIFIABLE_RAIL = 'trac-htlc'; // practice (mock) payments live in a local
 
 export const DEFAULTS = Object.freeze({
   api: { port: 47320 },
+  dashboard: { port: 47321 }, // owner dashboard on 127.0.0.1 (0 picks a free port)
   anchors: [],               // addresses you trust (put your own Gig Board address here)
   chainRpcUrl: null,         // Trac Network RPC, e.g. the Trac Testnet Challenge node
   trustTracWhitelisted: true,
@@ -47,7 +48,7 @@ const readJson = (file, fallback) => {
 export function loadConfig(data) {
   const saved = readJson(join(data, 'config.json'), {});
   const config = {
-    ...DEFAULTS, ...saved, api: { ...DEFAULTS.api, ...saved.api },
+    ...DEFAULTS, ...saved, api: { ...DEFAULTS.api, ...saved.api }, dashboard: { ...DEFAULTS.dashboard, ...saved.dashboard },
     sources: { gigBoard: { ...DEFAULTS.sources.gigBoard, ...saved.sources?.gigBoard } },
   };
   // The CLI stores values as strings; accept comma-separated lists.
@@ -73,6 +74,8 @@ export class CreditService {
     this.chainFile = join(data, 'chain.json');
     this.settlements = readJson(this.settlementsFile, {});
     this.chainData = readJson(this.chainFile, {});
+    this.historyFile = join(data, 'history.json');
+    this.scoreHistory = readJson(this.historyFile, {}); // address -> [[ms, score], ...] from the anchors' view
     this.version = 0;          // bumps when evidence changes, to refresh cached models
     this.models = new Map();   // viewer key -> { key, model }
     this.gossips = [];
@@ -98,7 +101,8 @@ export class CreditService {
     }
     const background = () => {
       this.verifySettlements().catch(() => {});
-      this.refreshChain({ addresses: this.boardAddresses(), limit: 50 }).catch(() => {});
+      this.refreshChain({ addresses: this.boardAddresses(), limit: 50 }).catch(() => {})
+        .finally(() => { try { this.recordHistory(); } catch {} });
     };
     this.timer = setInterval(background, 5 * 60_000);
     this.timer.unref?.();
@@ -242,6 +246,41 @@ export class CreditService {
       this.models.set(cacheKey, { key, model });
     }
     return model;
+  }
+
+  /** Store a score point per address (anchors' view) when it changed, or hourly. Kept small: 500 points each. */
+  recordHistory(now = Date.now()) {
+    const model = this.model(undefined);
+    const addresses = [...new Set([...this.boardAddresses(), ...(this.config.anchors ?? [])])].filter(isAddress).slice(0, 5000);
+    let changed = false;
+    for (const address of addresses) {
+      const score = model.brief(address).score;
+      const points = this.scoreHistory[address] ??= [];
+      const last = points.at(-1);
+      if (last && ((last[1] === score && now - last[0] < HOUR) || now - last[0] < 10 * 60_000)) continue;
+      points.push([now, score]);
+      if (points.length > 500) points.splice(0, points.length - 500);
+      changed = true;
+    }
+    if (changed) writeJsonPrivate(this.historyFile, this.scoreHistory);
+    return { addresses: addresses.length };
+  }
+
+  history({ address } = {}) {
+    if (!isAddress(address)) throw new Error('Pass a Trac address.');
+    return { address, points: this.scoreHistory[address] ?? [], note: 'Scores from the configured anchors\' point of view.' };
+  }
+
+  /** Gigs an address took part in, newest first: what the score is built from. */
+  activity({ address, limit = 100 } = {}) {
+    if (!isAddress(address)) throw new Error('Pass a Trac address.');
+    return this.board.list({ involving: address, limit: Math.min(500, Math.max(1, Number(limit) || 100)) }).map(g => ({
+      id: g.id, title: g.title, phase: g.phase, client: g.client, worker: g.award?.worker ?? null,
+      role: g.client === address ? 'client' : g.award?.worker === address ? 'worker' : 'bidder',
+      amountTnk: g.award?.amount ?? null, budgetTnk: g.budget, postedAt: g.postedAt, deliverBy: g.deliverBy,
+      payment: this.settlements[g.id]?.status ?? null,
+      ratings: (g.reviews ?? []).map(r => ({ author: r.author, rating: r.rating, text: r.text ?? null })),
+    }));
   }
 
   /** Full score with reasons. Refreshes the address's chain standing first when it is stale. */

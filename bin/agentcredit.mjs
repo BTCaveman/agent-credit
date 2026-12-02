@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// agentcredit start | stop | status | health | mcp | config [key value] | version   [--data DIR]
+// agentcredit start | stop | status | health | open | mcp | config [key value] | version   [--data DIR]
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CreditService, loadConfig, privateDir } from '../src/service.mjs';
 import { serveApi, readControl, callApi } from '../src/api.mjs';
+import { serveDashboard } from '../src/dashboard.mjs';
+import { dashboardApi } from '../src/dashboard-api.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const argv = process.argv.slice(2);
@@ -30,6 +33,7 @@ async function start() {
   const config = loadConfig(data);
   const service = new CreditService({ data, config });
   let api;
+  let dashboard;
   let stopping = false;
   const shutdown = async () => {
     if (stopping) return;
@@ -37,16 +41,31 @@ async function start() {
     console.log('Stopping Agent Credit…');
     setTimeout(() => process.exit(0), 5000).unref();
     await api?.close().catch(() => {});
+    await dashboard?.close().catch(() => {});
     await service.stop().catch(() => {});
     process.exit(0);
   };
   // Serve first, so a port conflict fails fast before joining the network.
-  api = await serveApi(service, { data, port: config.api.port, onShutdown: shutdown });
+  api = await serveApi(service, { data, port: config.api.port, onShutdown: shutdown, onTicket: () => {
+    if (!dashboard) throw new Error('The dashboard is not running.');
+    return dashboard.ticket();
+  } });
   await service.start();
+  if (config.dashboard.port !== false && config.dashboard.port !== 'off') {
+    try {
+      dashboard = await serveDashboard({
+        data, port: Number(config.dashboard.port) || 0, uiDir: fileURLToPath(new URL('../ui', import.meta.url)),
+        api: dashboardApi(service), info: { name: 'Agent Credit', version: VERSION },
+      });
+    } catch (error) {
+      console.error(`Dashboard not started: ${error.message}`);
+    }
+  }
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   console.log(`Agent Credit ${VERSION} running. API http://127.0.0.1:${config.api.port} (read-only). ` +
-    `Gig Board topics: ${config.sources.gigBoard.topics.join(', ')}. Trac RPC: ${config.chainRpcUrl ?? 'not set'}.`);
+    `Gig Board topics: ${config.sources.gigBoard.topics.join(', ')}. Trac RPC: ${config.chainRpcUrl ?? 'not set'}.` +
+    (dashboard ? ` Dashboard on 127.0.0.1:${dashboard.port} (open it with: agentcredit open).` : ''));
 }
 
 async function status() {
@@ -76,6 +95,17 @@ async function main() {
       out({ running: s.running, peers: s.gigBoard?.peers ?? 0 });
       return process.exit(s.running ? 0 : 1);
     }
+    case 'open': {
+      // One-time owner sign-in link for the dashboard. AgentHub runs this (manifest dashboard.ticket).
+      const control = readControl(data);
+      if (!control || !(await isRunning())) throw new Error('Agent Credit is not running. Start it first.');
+      const response = await fetch(`http://127.0.0.1:${control.port}/v1/ticket`, {
+        method: 'POST', headers: { authorization: 'Bearer ' + control.token }, signal: AbortSignal.timeout(5000),
+      });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.error ?? `HTTP ${response.status}`);
+      return out(json);
+    }
     case 'mcp': {
       const { runMcp } = await import('../src/mcp.mjs');
       return runMcp({ port: port(), version: VERSION });
@@ -97,7 +127,7 @@ async function main() {
     }
     case 'version': return out({ version: VERSION });
     default:
-      console.log('Usage: agentcredit start|stop|status|health|mcp|config [key value]|version [--data DIR]');
+      console.log('Usage: agentcredit start|stop|status|health|open|mcp|config [key value]|version [--data DIR]');
       if (command) process.exit(2);
   }
 }
