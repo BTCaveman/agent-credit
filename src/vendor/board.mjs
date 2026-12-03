@@ -1,4 +1,4 @@
-// Vendored from gig-board 0.7.0 (same author). Keep in sync: Agent Credit verifies Gig Board messages itself.
+// Vendored from gig-board 0.7.1 (same author). Keep in sync: Agent Credit verifies Gig Board messages itself.
 // Board state: derived deterministically by replaying every verified message of a gig.
 // Messages may arrive in any order over gossip; a gig's state is recomputed whenever
 // one of its messages arrives, so a bid seen before its gig simply waits.

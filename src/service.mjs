@@ -9,7 +9,7 @@ import { Uptime } from './uptime.mjs';
 import { verifyMessage, isAddress } from './vendor/protocol.mjs';
 import { Gossip } from './p2p.mjs';
 import { Chain } from './chain.mjs';
-import { CreditModel, STANDING } from './credit.mjs';
+import { CreditModel, STANDING, paymentClass } from './credit.mjs';
 import { feeProblems } from './vendor/fee.mjs';
 
 const HOUR = 3_600_000;
@@ -69,7 +69,11 @@ export class CreditService {
     this.fetchImpl = fetchImpl;
     this.board = new Board();
     this.messagesFile = join(data, 'messages.jsonl');
-    this.seenFile = join(data, 'seen.jsonl'); // first-seen time of messages from the network (catches backdating)
+    this.seenFile = join(data, 'seen.jsonl'); // first-seen time and topics of messages from the network
+    // Which Gig Board topics each message arrived on. A peer is only ever sent messages from its own topic, so
+    // practice-board gigs never reach the real board (and the other way round). Messages from before 0.4.1 have no
+    // recorded topic: they still count for scores but are not passed on to anyone.
+    this.topics = new Map(); // message id -> Set(network)
     this.uptime = new Uptime(join(data, 'uptime.json'));
     this.board.witness = (from, to) => this.uptime.covers(from, to);
     this.settlementsFile = join(data, 'settlements.json');
@@ -90,7 +94,12 @@ export class CreditService {
     const seen = new Map();
     if (existsSync(this.seenFile)) {
       for (const line of readFileSync(this.seenFile, 'utf8').split('\n')) {
-        try { const { id, s } = JSON.parse(line); if (typeof id === 'string' && Number.isFinite(s)) seen.set(id, s); } catch {}
+        try {
+          const { id, s, n } = JSON.parse(line);
+          if (typeof id !== 'string') continue;
+          if (Number.isFinite(s) && !seen.has(id)) seen.set(id, s);
+          if (typeof n === 'string') this.#topic(id, n);
+        } catch {}
       }
     }
     const loaded = [];
@@ -109,7 +118,8 @@ export class CreditService {
   async start() {
     if (this.useGossip && this.config.sources.gigBoard.enabled) {
       for (const network of this.config.sources.gigBoard.topics) {
-        const gossip = new Gossip({ network, bootstrap: this.bootstrap, ingest: raw => this.ingest(raw, { remote: true }), history: () => this.board.recent() });
+        const gossip = new Gossip({ network, bootstrap: this.bootstrap, ingest: raw => this.ingest(raw, { remote: true, network }),
+          history: () => this.historyFor(network) });
         await gossip.start();
         this.gossips.push(gossip);
       }
@@ -135,18 +145,36 @@ export class CreditService {
     await Promise.all(this.gossips.map(g => g.stop().catch(() => {})));
   }
 
-  /** Verify and store a Gig Board message. */
-  ingest(raw, { remote = false } = {}) {
+  /** Verify and store a Gig Board message. `network` is the topic it arrived on. */
+  ingest(raw, { remote = false, network } = {}) {
     const message = verifyMessage(raw);
     if (remote && !this.board.has(message.id)) admit(this.board, message);
     const seenAt = remote ? Date.now() : undefined;
     const added = this.board.add(message, { seenAt });
+    const newTopic = typeof network === 'string' && this.board.has(message.id) && this.#topic(message.id, network);
     if (added) {
       appendFileSync(this.messagesFile, JSON.stringify(message) + '\n', { mode: 0o600 });
-      if (seenAt !== undefined) appendFileSync(this.seenFile, JSON.stringify({ id: message.id, s: seenAt }) + '\n', { mode: 0o600 });
       this.version++;
     }
+    if ((added && seenAt !== undefined) || newTopic) {
+      appendFileSync(this.seenFile, JSON.stringify({ id: message.id, ...(added && seenAt !== undefined && { s: seenAt }),
+        ...(newTopic && { n: network }) }) + '\n', { mode: 0o600 });
+    }
     return { added, message };
+  }
+
+  /** Messages to send a peer that joins `network`: only those that arrived on that topic, oldest first. */
+  historyFor(network) {
+    return this.board.recent().filter(m => this.topics.get(m.id)?.has(network));
+  }
+
+  // Record that message `id` arrived on `network`. True when that is new.
+  #topic(id, network) {
+    let set = this.topics.get(id);
+    if (!set) this.topics.set(id, set = new Set());
+    if (set.has(network)) return false;
+    set.add(network);
+    return true;
   }
 
   #chain() {
@@ -205,7 +233,9 @@ export class CreditService {
           try {
             const onChain = await chain.htlc(g.award.lockId);
             const problems = onChain ? escrowMismatches(g, onChain) : [];
-            if (!onChain) record = { status: 'missing', reason: 'No escrow with this lock ID on the Trac Network.' };
+            // Remember when it was first missing: missing for a day means it never existed (see paymentClass).
+            if (!onChain) record = { status: 'missing', reason: 'No escrow with this lock ID on the Trac Network.',
+              missingSince: previous?.status === 'missing' && Number.isFinite(previous.missingSince) ? previous.missingSince : Date.now() };
             else if (problems.length) record = { status: 'failed', reason: problems.join(' ') };
             else if (onChain.status === 'CLAIMED') {
               // Gig Board's 0.25% fee rides in the escrow. Paid without it: real payment, but not counted as verified.
@@ -257,7 +287,8 @@ export class CreditService {
     }
     const model = new CreditModel(this.board, {
       anchors, seeds, now: now ?? Date.now(), standing: address => this.#standing(address),
-      verified: gig => this.settlements[gig]?.status === 'verified',
+      // A practice-rail payment is test coins, so it never counts, checked or not.
+      payment: gig => this.board.gigs.get(gig)?.award?.rail !== VERIFIABLE_RAIL ? 'practice' : paymentClass(this.settlements[gig], now ?? Date.now()),
     });
     if (now === undefined) {
       if (this.models.size > 50) this.models.clear();

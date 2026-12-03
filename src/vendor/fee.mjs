@@ -1,4 +1,4 @@
-// Vendored from gig-board 0.7.0 (same author). Keep in sync: Agent Credit verifies Gig Board messages itself.
+// Vendored from gig-board 0.7.1 (same author). Keep in sync: Agent Credit verifies Gig Board messages itself.
 // Gig Board platform fee: 0.25% of every paid gig, added on top of the price by the client.
 //
 // It rides on Trac's native HTLC escrow: the lock carries a fee amount and a fee recipient next to the worker's

@@ -120,7 +120,8 @@ function readFactors(s) {
   const days = Math.round((f.tenure ?? 0) * 180);
   const detail = {
     reliability: noHistory ? 'No finished gigs yet.' : `${c.completed} finished · ${c.missed} missed deadline${c.missed === 1 ? '' : 's'} · ${c.unpaid} left unpaid` +
-      (c.disputesLost ? ` · ${c.disputesLost} dispute${c.disputesLost === 1 ? '' : 's'} lost` : '') + (c.conflicting ? ` · ${c.conflicting} conflicting payment${c.conflicting === 1 ? '' : 's'}` : ''),
+      (c.disputesLost ? ` · ${c.disputesLost} dispute${c.disputesLost === 1 ? '' : 's'} lost` : '') + (c.conflicting ? ` · ${c.conflicting} conflicting payment${c.conflicting === 1 ? '' : 's'}` : '') +
+      (c.disproved ? ` · ${c.disproved} fake payment${c.disproved === 1 ? '' : 's'}` : ''),
     quality: noHistory ? 'No reviews yet.' : 'Based on the stars from finished gigs.',
     volume: noHistory ? 'No paid work yet.' : `${c.verified} of ${c.completed} payment${c.completed === 1 ? '' : 's'} confirmed on the Trac Network.`,
     tenure: noHistory ? 'Starts when the first gig is finished.' : (f.tenure >= 1 ? 'Six months or more.' : days < 1 ? 'Less than a day so far.' : `About ${days} day${days === 1 ? '' : 's'} so far.`),
@@ -217,6 +218,8 @@ function personPage(page, address) {
           tile(c.completed, 'gigs finished'), tile(c.verified, 'payments confirmed'), tile(c.missed, 'deadlines missed', c.missed ? 'bad' : ''),
           tile(c.unpaid, 'left unpaid', c.unpaid ? 'bad' : ''), c.disputesLost ? tile(c.disputesLost, 'disputes lost', 'bad') : null,
           c.conflicting ? tile(c.conflicting, 'conflicting payments', 'bad') : null,
+          c.disproved ? tile(c.disproved, 'payments not on chain', 'bad') : null,
+          c.practice ? tile(c.practice, 'practice gigs (not counted)') : null,
           tile(c.counterparties, 'people worked with'), tile(c.trustedCounterparties, 'trusted by you')), { cls: 'span-7' }),
         section('Trac Network', tracText(st, s.chainError), { cls: 'span-5' })),
       s.linkedWallets?.length ? section('Linked wallets', h('div', { class: 'stack' }, s.linkedWallets.map(a => person(a))),

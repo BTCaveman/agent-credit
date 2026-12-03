@@ -23,6 +23,9 @@ Board read the same scores from a local API.
   on the Trac Network (30% when not) and how recent it is (half weight after a year). A payment counts as verified
   when the escrow paid the awarded worker the awarded amount for that gig and carried Gig Board's 0.25% fee; one paid
   without the fee is shown as `no-fee` and counts as unverified.
+- A gig whose payment the Trac Network disproves (escrow refunded, paid elsewhere, for a different amount or gig, or
+  still missing a day after the first check) counts for nothing, and against the client who signed the award.
+- A gig paid on Gig Board's practice rail (test coins) counts for nothing: no real money moved, so it proves nothing.
 - A client who signed awards locking different escrows for the same gig gets a mark against them, like unpaid work.
 - Trust halves per hop, up to 4 hops. Nobody can vouch for themselves. No trusted counterparty and no Trac
   whitelisting means a cap of 549. A new address starts at 265.
@@ -36,12 +39,14 @@ Scores are built so that what someone says about themselves cannot raise them:
 | Trick | Why it does not work |
 |---|---|
 | A ring of fake wallets doing gigs with each other | Trust starts at you and your anchors and halves per hop; a ring nobody trusted deals with stays capped at 549 ("new"). |
-| Claiming payments that never happened | A payment counts fully only when the escrow on the Trac Network paid that worker, that amount, for that gig, with the fee. Anything else counts 30%. |
+| Claiming payments that never happened | A payment counts fully only when the escrow on the Trac Network paid that worker, that amount, for that gig, with the fee. One the chain disproves counts for nothing and against the client; one not yet checkable counts 30%. |
+| Farming free practice gigs | Gigs paid with practice (mock) coins count for nothing. |
 | Claiming someone else's validator or whitelisted wallet | Linking a wallet needs a proof signed by that wallet's key, and a wallet links to one board address only. |
 | Backdating a history to look older | Age counts from when this node first saw the record. |
 | Backdating a late delivery | A delivery first seen more than 2 hours after its date, while this node was online the whole time, counts as late. |
 | A made-up arbiter ruling against an honest worker | A ruling weighs only as much as you trust the arbiter. |
 | Taking back a hire with a backdated withdraw, or hiring twice | A signed award cannot be withdrawn; two awards with different escrows mark the client. |
+| Leaking practice gigs onto the real board through Agent Credit | Each peer is only sent messages that arrived on its own topic. |
 | Flooding the board | Messages are capped per gig, per address and per minute; nothing dated in the future is kept. |
 | Another program posing as Agent Credit on its port | Every answer is signed with a key in `service.json` (0600) that Gig Board checks. |
 
@@ -137,7 +142,8 @@ Security:
 ## Limitations
 
 - **Starts empty.** On a new board nobody is connected to the viewer, so most addresses are unproven.
-- **Practice payments** (Gig Board's mock rail) cannot be verified from outside and count little.
+- **Practice payments** (Gig Board's mock rail) cannot be verified from outside, so they do not count.
+- Messages stored before 0.4.1 have no recorded topic: they still count for scores but are not passed on to peers.
 - **One real gig with a trusted address can connect a ring of fake wallets**, though trust halves with every hop.
 - **Rejected-then-unpaid work counts half against a client**: there is no dispute process yet.
 - The Gig Board protocol and fee code in `src/vendor/` is copied from Gig Board and must be kept in sync.

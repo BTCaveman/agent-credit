@@ -256,3 +256,108 @@ test('network limits: future dates and too many open gigs from one address are r
   assert.equal(reloaded.board.gigs.size, 50);
   assert.equal(reloaded.board.seenAt.size, 50, 'first-seen times survive a restart');
 });
+
+test('each Gig Board topic only gets back its own messages; topics survive a restart; older untagged ones are not passed on', async t => {
+  const dir = tempDir(t);
+  const make = () => new CreditService({ data: dir, gossip: false, config: { ...DEFAULTS } });
+  const s = make();
+  const [client, worker] = [await newWallet(), await newWallet()];
+  const real = gigHistory(client, worker);
+  const practice = gigHistory(client, worker, { rail: 'mock', at: Date.now() - 6 * HOUR });
+  for (const m of real.messages) s.ingest(m, { remote: true, network: 'testnet:trac-htlc' });
+  for (const m of practice.messages) s.ingest(m, { remote: true, network: 'testnet:mock' });
+  const check = (svc, label) => {
+    const ids = net => new Set(svc.historyFor(net).map(m => m.id));
+    const htlc = ids('testnet:trac-htlc'), mock = ids('testnet:mock');
+    assert.ok(real.messages.every(m => htlc.has(m.id)), `${label}: real board gets its messages`);
+    assert.ok(practice.messages.every(m => !htlc.has(m.id)), `${label}: practice messages never reach the real board`);
+    assert.ok(practice.messages.every(m => mock.has(m.id)), `${label}: practice board gets its messages`);
+    assert.ok(real.messages.slice(1).every(m => !mock.has(m.id)), `${label}: real messages never reach the practice board`);
+  };
+  check(s, 'live');
+  // A message heard on both topics was published on both, so it goes back to both.
+  s.ingest(real.messages[0], { remote: true, network: 'testnet:mock' });
+  assert.ok(s.historyFor('testnet:mock').some(m => m.id === real.messages[0].id));
+  const again = make();
+  check(again, 'after restart');
+  assert.ok(again.historyFor('testnet:mock').some(m => m.id === real.messages[0].id), 'second topic survives a restart');
+  // Messages stored by 0.4.0 carry no topic: kept for scoring, sent to nobody.
+  const legacy = gigHistory(await newWallet(), await newWallet(), { at: Date.now() - 2 * HOUR });
+  for (const m of legacy.messages) again.ingest(m);
+  assert.ok(again.board.has(legacy.messages[0].id));
+  for (const net of ['testnet:mock', 'testnet:trac-htlc']) assert.ok(!again.historyFor(net).some(m => m.id === legacy.messages[0].id));
+});
+
+test('practice gigs and payments the chain disproves earn nothing; the client who faked a payment loses points', async t => {
+  const rpc = await fakeTrac(t);
+  const s = service(t, { chainRpcUrl: rpc.url });
+  const [client, worker, w2, w3] = [await newWallet(), await newWallet(), await newWallet(), await newWallet()];
+  const practice = gigHistory(client, worker, { rail: 'mock' });
+  for (const m of practice.messages) s.ingest(m);
+  let c = await s.score({ address: worker.address });
+  assert.equal(c.score, 265, 'test coins are free, so a practice gig adds nothing, checked or not');
+  assert.equal(c.counts.practice, 1);
+  assert.equal(c.counts.completed, 0);
+  assert.ok(c.reasons.some(r => /practice gig/.test(r)));
+
+  const refunded = gigHistory(client, w2, { at: Date.now() - 8 * HOUR });
+  const missing = gigHistory(client, w3, { at: Date.now() - 7 * HOUR });
+  for (const h of [refunded, missing]) for (const m of h.messages) s.ingest(m);
+  rpc.state.escrows[refunded.escrow.lockId] = { ...refunded.escrow, status: 'REFUNDED' };
+  await s.verifySettlements();
+  assert.equal(s.settlements[refunded.gig].status, 'failed');
+  assert.equal(s.settlements[missing.gig].status, 'missing');
+  const firstMissing = s.settlements[missing.gig].missingSince;
+  assert.ok(Number.isFinite(firstMissing));
+  c = await s.score({ address: w3.address });
+  assert.equal(c.counts.disproved, 0, 'just missing: the RPC may be behind, so not held against anyone yet');
+  assert.equal(c.counts.completed, 1);
+
+  // A day later it is still missing: it never existed.
+  s.settlements[missing.gig].missingSince = firstMissing - 25 * HOUR;
+  s.settlements[missing.gig].checkedAt = 0;
+  await s.verifySettlements();
+  assert.equal(s.settlements[missing.gig].missingSince, firstMissing - 25 * HOUR, 'a recheck keeps the first-missing time');
+  for (const w of [w2, w3]) {
+    c = await s.score({ address: w.address });
+    assert.equal(c.counts.disproved, 1);
+    assert.equal(c.counts.completed, 0);
+    assert.equal(c.score, 265, 'a worker earns nothing from a payment that did not happen');
+  }
+  c = await s.score({ address: client.address });
+  assert.equal(c.counts.disproved, 2);
+  assert.ok(c.score < 265, 'the client signed those awards, so the fake payments count against them');
+  assert.ok(c.reasons.some(r => /no such payment/.test(r)));
+});
+
+test('over the network: a peer on the practice topic never receives real-board messages, and the other way round', async t => {
+  const testnet = await createTestnet(3);
+  t.after(() => testnet.destroy());
+  const [realNet, practiceNet] = ['real-' + Math.random(), 'practice-' + Math.random()];
+  const s = new CreditService({ data: tempDir(t), bootstrap: testnet.bootstrap,
+    config: { ...DEFAULTS, sources: { gigBoard: { enabled: true, topics: [practiceNet, realNet] } } } });
+  await s.start();
+  t.after(() => s.stop());
+  const [client, worker] = [await newWallet(), await newWallet()];
+  const real = gigHistory(client, worker);
+  const practice = gigHistory(client, worker, { rail: 'mock', at: Date.now() - 6 * HOUR });
+  // Two publishers hand Agent Credit their histories, one per topic.
+  for (const [net, h] of [[realNet, real], [practiceNet, practice]]) {
+    const p = new Gossip({ network: net, bootstrap: testnet.bootstrap, ingest: () => ({ added: false }), history: () => h.messages });
+    await p.start();
+    t.after(() => p.stop());
+  }
+  await until(() => s.board.gigs.size === 2, { label: 'both histories', timeoutMs: 30_000 });
+  // Fresh listeners join each topic and record what Agent Credit sends them.
+  const heard = { [realNet]: new Set(), [practiceNet]: new Set() };
+  for (const net of [realNet, practiceNet]) {
+    const l = new Gossip({ network: net, bootstrap: testnet.bootstrap, ingest: m => { heard[net].add(m.id); return { added: false }; }, history: () => [] });
+    await l.start();
+    t.after(() => l.stop());
+  }
+  await until(() => real.messages.every(m => heard[realNet].has(m.id)) && practice.messages.every(m => heard[practiceNet].has(m.id)),
+    { label: 'each listener gets its topic', timeoutMs: 30_000 });
+  await new Promise(r => setTimeout(r, 500));
+  assert.ok(practice.messages.every(m => !heard[realNet].has(m.id)), 'no practice message on the real board');
+  assert.ok(real.messages.every(m => !heard[practiceNet].has(m.id)), 'no real message on the practice board');
+});

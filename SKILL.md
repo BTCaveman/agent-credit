@@ -10,7 +10,7 @@ no money, nothing published. Gig Board and other local apps read the same scores
   proven links between wallets.
 - **Trac Network** (needs `chainRpcUrl`): whether Trac whitelisted the address, validator status, staked TNK, and
   whether escrow payments on the `trac-htlc` rail were really claimed. Practice (mock rail) payments cannot be
-  checked from outside, so they count little.
+  checked from outside, so they do not count. A payment the chain disproves counts for nothing and against the client.
 
 ## How the score works
 
