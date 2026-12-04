@@ -1,4 +1,4 @@
-// Agent Credit: ingesting signed Gig Board history, verifying on the Trac Network, scoring, and the local API.
+// Agent Credit: ingesting signed Gib Job history, verifying on the Trac Network, scoring, and the local API.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
@@ -16,7 +16,7 @@ import { newWallet, tempDir, until } from './helpers.mjs';
 const TNK = 10n ** 18n;
 const HOUR = 3_600_000;
 
-// Signed Gig Board history for one gig, written the way Gig Board writes it.
+// Signed Gib Job history for one gig, written the way Gib Job writes it.
 function gigHistory(client, worker, { price = '2', rail = 'trac-htlc', until: stop = 'reviewed', at = Date.now() - 10 * HOUR, deliverByHours = 72 } = {}) {
   let t = at;
   const next = () => (t += 1000);
@@ -77,7 +77,7 @@ test('scores a newcomer at 265 and explains it; refuses non-addresses', async t 
   await assert.rejects(s.score({ address: stranger.address, viewer: 'nope' }), /viewer/);
 });
 
-test('verifies Gig Board history itself: forged or tampered messages are refused', async t => {
+test('verifies Gib Job history itself: forged or tampered messages are refused', async t => {
   const s = service(t);
   const [client, worker] = [await newWallet(), await newWallet()];
   const { messages } = gigHistory(client, worker);
@@ -129,7 +129,7 @@ test('payments: trac-htlc escrows are checked on chain; practice payments are ma
   assert.equal(s.settlements[real.gig].status, 'verified');
   assert.equal(s.settlements[practice.gig].status, 'unverifiable');
   assert.equal(s.settlements[wrong.gig].status, 'failed');
-  assert.equal(s.settlements[feeless.gig].status, 'no-fee', 'paid without the Gig Board fee: not counted as verified');
+  assert.equal(s.settlements[feeless.gig].status, 'no-fee', 'paid without the Gib Job fee: not counted as verified');
   assert.match(s.settlements[wrong.gig].reason, /different address/);
   const sources = s.sources();
   assert.deepEqual(sources.trac.payments, { verified: 1, failed: 1, unverifiable: 1, pending: 0, withoutFee: 1 });
@@ -203,7 +203,7 @@ test('config: lists can be comma-separated strings', async t => {
   assert.equal(config.api.port, 47320);
 });
 
-test('listens to the Gig Board network and picks up gigs from a peer', async t => {
+test('listens to the Gib Job network and picks up gigs from a peer', async t => {
   const testnet = await createTestnet(3);
   t.after(() => testnet.destroy());
   const network = 'test-' + Math.random();
@@ -257,7 +257,7 @@ test('network limits: future dates and too many open gigs from one address are r
   assert.equal(reloaded.board.seenAt.size, 50, 'first-seen times survive a restart');
 });
 
-test('each Gig Board topic only gets back its own messages; topics survive a restart; older untagged ones are not passed on', async t => {
+test('each Gib Job topic only gets back its own messages; topics survive a restart; older untagged ones are not passed on', async t => {
   const dir = tempDir(t);
   const make = () => new CreditService({ data: dir, gossip: false, config: { ...DEFAULTS } });
   const s = make();

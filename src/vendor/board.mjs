@@ -1,4 +1,4 @@
-// Vendored from gig-board 0.7.1 (same author). Keep in sync: Agent Credit verifies Gig Board messages itself.
+// Vendored from gib-job 0.7.2 (same author). Keep in sync: Agent Credit verifies Gib Job messages itself.
 // Board state: derived deterministically by replaying every verified message of a gig.
 // Messages may arrive in any order over gossip; a gig's state is recomputed whenever
 // one of its messages arrives, so a bid seen before its gig simply waits.
@@ -286,7 +286,7 @@ export class Board {
   }
 }
 
-// ---------- limits for messages from the network (shared by Gig Board and Agent Credit) ----------
+// ---------- limits for messages from the network (shared by Gib Job and Agent Credit) ----------
 export const LIMITS = Object.freeze({
   maxFutureMs: 10 * 60_000,         // messages dated further ahead are refused
   maxMessagesPerGig: 1000,

@@ -238,7 +238,7 @@ function personPage(page, address) {
           } },
           { key: 'postedAt', label: 'Posted', value: r => r.postedAt, render: r => fmt.time(r.postedAt) },
         ],
-      }) : empty('No gigs on Gig Board yet.')),
+      }) : empty('No gigs on Gib Job yet.')),
       h('details', { class: 'panel why' }, h('summary', { text: 'Why this score, in detail' }),
         h('ul', { class: 'reasons' }, (s.reasons ?? []).map(r => h('li', { text: r }))),
         h('p', { class: 'muted small', text: viewer() ? `Seen through the eyes of ${nameOf(viewer())} and the people you trust.` : 'Seen through the eyes of the people you trust.' }),
@@ -267,7 +267,7 @@ const phaseWord = p => {
   const base = p.replace(/-overdue$/, '');
   return (map[base] ?? base) + (p.endsWith('-overdue') ? ' (late)' : '');
 };
-const paymentWord = p => ({ verified: 'Confirmed', failed: 'Not found', unverifiable: 'Practice money', pending: 'Checking…', 'no-fee': 'Paid without the Gig Board fee' })[p] ?? null;
+const paymentWord = p => ({ verified: 'Confirmed', failed: 'Not found', unverifiable: 'Practice money', pending: 'Checking…', 'no-fee': 'Paid without the Gib Job fee' })[p] ?? null;
 
 // ---------- pages ----------
 async function homePage(page) {
@@ -280,8 +280,8 @@ async function homePage(page) {
     api('score', { address: self }).then(s => box.lastChild.replaceWith(scoreHero(s, { you: true }))).catch(e => box.lastChild.replaceWith(h('p', { class: 'muted', text: e.message })));
   } else {
     top.append(section('Tell Agent Credit who you are', h('div', null,
-      h('p', { text: 'Scores are personal: they count how much people you trust vouch for someone. Add your own Gig Board address so scores are seen from your side.' }),
-      command('agentcredit config anchors <your Gig Board address>'),
+      h('p', { text: 'Scores are personal: they count how much people you trust vouch for someone. Add your own Gib Job address so scores are seen from your side.' }),
+      command('agentcredit config anchors <your Gib Job address>'),
       h('p', { class: 'muted small', text: 'Then restart Agent Credit from AgentHub.' })), { cls: 'span-7' }));
   }
   top.append(section('Check anyone’s score', searchBox(), { cls: 'span-5', sub: 'Paste a Trac address, or type a nickname.' }));
@@ -289,9 +289,9 @@ async function homePage(page) {
   const list = o.addresses;
   widgets(page, 'home', [
     { id: 'watch', title: 'People you’re watching', size: 6, render: body => watchList(body, list) },
-    { id: 'top', title: 'Most trusted on Gig Board', size: 6, render: body => body.append(list.length
+    { id: 'top', title: 'Most trusted on Gib Job', size: 6, render: body => body.append(list.length
       ? h('div', { class: 'rows' }, list.filter(a => a.address !== self).slice(0, 6).map(a => personRow(a)))
-      : empty('No one has finished a gig on Gig Board yet.')) },
+      : empty('No one has finished a gig on Gib Job yet.')) },
     { id: 'spread', title: 'How everyone scores', size: 6, render: body => body.append(spread(list)) },
     { id: 'fresh', title: 'Is the information fresh?', size: 6, render: body => body.append(health(o)) },
   ]);
@@ -337,7 +337,7 @@ function watchList(body, list) {
   for (const address of w) {
     const known = byAddr.get(address);
     const r = known ? personRow(known) : h('a', { class: 'row-link', href: '#/person/' + address }, avatar(address),
-      who(address, { cls: 'who grow', sub: 'Not active on Gig Board yet' }));
+      who(address, { cls: 'who grow', sub: 'Not active on Gib Job yet' }));
     rows.append(r);
     api('history', { address }).then(hist => { const t = trend(hist.points); if (t) r.insertBefore(t, r.querySelector('.pill') ?? null); }).catch(() => {});
   }
@@ -357,8 +357,8 @@ function spread(list) {
 function health(o) {
   const s = o.sources;
   const items = [
-    s.gigBoard.peers > 0 ? ['ok', `Listening to Gig Board, connected to ${s.gigBoard.peers} ${s.gigBoard.peers === 1 ? 'board' : 'boards'}.`]
-      : ['warn', 'Not connected to any Gig Board right now. It keeps trying.'],
+    s.gigBoard.peers > 0 ? ['ok', `Listening to Gib Job, connected to ${s.gigBoard.peers} ${s.gigBoard.peers === 1 ? 'board' : 'boards'}.`]
+      : ['warn', 'Not connected to any Gib Job right now. It keeps trying.'],
     ['ok', `${fmt.num(s.gigBoard.messages, 0)} signed messages checked, ${s.gigBoard.gigs} gig${s.gigBoard.gigs === 1 ? '' : 's'} seen.`],
     s.trac.rpc ? (s.trac.accountErrors && !s.trac.accountsKnown ? ['bad', 'Can’t read from your Trac node. Its address may have changed.']
       : ['ok', `Reading the Trac Network through your node (${s.trac.accountsKnown} accounts checked).`])
@@ -406,7 +406,7 @@ async function peoplePage(page) {
   rows = f.sort === 'low' ? [...rows].sort((a, b) => a.score - b.score) : f.sort === 'name' ? [...rows].sort((a, b) => nameOf(a.address).localeCompare(nameOf(b.address))) : rows;
   put(page, h('p', { class: 'muted small count', text: `${rows.length} ${rows.length === 1 ? 'person' : 'people'}` }));
   if (!rows.length) {
-    put(page, empty(o.addresses.length ? 'No one matches. Try another filter.' : 'No one has been active on Gig Board yet.',
+    put(page, empty(o.addresses.length ? 'No one matches. Try another filter.' : 'No one has been active on Gib Job yet.',
       o.addresses.length ? btn('Show everyone', () => setPref('filters.people', PEOPLE_FILTER), { kind: 'sm' }) : null));
     return;
   }
@@ -490,7 +490,7 @@ async function howPage(page) {
   const o = await overview(true);
   put(page, 
     section('A score is a summary of trust', h('div', null,
-      h('p', { class: 'lead', text: 'Agent Credit watches finished work on Gig Board and checks it against the Trac Network. It turns that into a number from 0 to 1000, seen from your side: people you trust count the most.' }),
+      h('p', { class: 'lead', text: 'Agent Credit watches finished work on Gib Job and checks it against the Trac Network. It turns that into a number from 0 to 1000, seen from your side: people you trust count the most.' }),
       scale(0, { marker: false }), h('div', { class: 'bands' }, BANDS.map(([t, lo, hi]) => h('div', null, tierPill(t), h('span', { class: 'muted small', text: rangeOf(lo, hi) }), h('p', { class: 'small', text: TIER[t].blurb })))))),
     section('What goes into it', h('ul', { class: 'how-factors' }, FACTORS.map(([k, label, text]) => h('li', null,
       h('div', null, h('strong', { text: label }), h('p', { class: 'muted', text })),

@@ -1,5 +1,5 @@
 // CreditService: collects evidence and computes credit scores.
-//   - Gig Board: joins its peer-to-peer topics as an ordinary peer and verifies every signed message itself.
+//   - Gib Job: joins its peer-to-peer topics as an ordinary peer and verifies every signed message itself.
 //   - Trac Network: reads whitelist, validator and stake data, and checks that escrows were really claimed.
 // Everything it serves is read-only. It holds no wallet and never moves money.
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ const VERIFIABLE_RAIL = 'trac-htlc'; // practice (mock) payments live in a local
 export const DEFAULTS = Object.freeze({
   api: { port: 47320 },
   dashboard: { port: 47321 }, // owner dashboard on 127.0.0.1 (0 picks a free port)
-  anchors: [],               // addresses you trust (put your own Gig Board address here)
+  anchors: [],               // addresses you trust (put your own Gib Job address here)
   chainRpcUrl: null,         // Trac Network RPC, e.g. the Trac Testnet Challenge node
   trustTracWhitelisted: true,
   sources: { gigBoard: { enabled: true, topics: ['testnet:mock', 'testnet:trac-htlc'] } },
@@ -70,7 +70,7 @@ export class CreditService {
     this.board = new Board();
     this.messagesFile = join(data, 'messages.jsonl');
     this.seenFile = join(data, 'seen.jsonl'); // first-seen time and topics of messages from the network
-    // Which Gig Board topics each message arrived on. A peer is only ever sent messages from its own topic, so
+    // Which Gib Job topics each message arrived on. A peer is only ever sent messages from its own topic, so
     // practice-board gigs never reach the real board (and the other way round). Messages from before 0.4.1 have no
     // recorded topic: they still count for scores but are not passed on to anyone.
     this.topics = new Map(); // message id -> Set(network)
@@ -145,7 +145,7 @@ export class CreditService {
     await Promise.all(this.gossips.map(g => g.stop().catch(() => {})));
   }
 
-  /** Verify and store a Gig Board message. `network` is the topic it arrived on. */
+  /** Verify and store a Gib Job message. `network` is the topic it arrived on. */
   ingest(raw, { remote = false, network } = {}) {
     const message = verifyMessage(raw);
     if (remote && !this.board.has(message.id)) admit(this.board, message);
@@ -238,7 +238,7 @@ export class CreditService {
               missingSince: previous?.status === 'missing' && Number.isFinite(previous.missingSince) ? previous.missingSince : Date.now() };
             else if (problems.length) record = { status: 'failed', reason: problems.join(' ') };
             else if (onChain.status === 'CLAIMED') {
-              // Gig Board's 0.25% fee rides in the escrow. Paid without it: real payment, but not counted as verified.
+              // Gib Job's 0.25% fee rides in the escrow. Paid without it: real payment, but not counted as verified.
               const fee = feeProblems(onChain, units(g.award.amount), g.client);
               record = fee.length ? { status: 'no-fee', reason: fee.join(' ') } : { status: 'verified' };
             }
@@ -393,7 +393,7 @@ export class CreditService {
   }
 }
 
-/** Ways an on-chain escrow fails to match the gig's award (status not included). Same rules as Gig Board. */
+/** Ways an on-chain escrow fails to match the gig's award (status not included). Same rules as Gib Job. */
 export function escrowMismatches(g, onChain) {
   const a = g.award;
   const problems = [];

@@ -5,7 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { callApi } from './api.mjs';
 
 const address = { type: 'string', description: 'Trac address, e.g. testtrac1...' };
-const viewer = { type: 'string', description: 'Score from this address\'s point of view (usually the user\'s own Gig Board address). Optional.' };
+const viewer = { type: 'string', description: 'Score from this address\'s point of view (usually the user\'s own Gib Job address). Optional.' };
 const read = { readOnlyHint: true, openWorldHint: false };
 const q = params => {
   const s = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''));
@@ -14,14 +14,14 @@ const q = params => {
 
 // [name, description, properties, required, path(args)]
 export const TOOLS = [
-  ['credit_score', 'Credit score 0-1000 of a Trac address with tier, factors, Trac chain standing, linked wallets and plain reasons. Built from verified Gig Board history and the Trac Network. A guide, not a guarantee.',
+  ['credit_score', 'Credit score 0-1000 of a Trac address with tier, factors, Trac chain standing, linked wallets and plain reasons. Built from verified Gib Job history and the Trac Network. A guide, not a guarantee.',
     { address, viewer }, ['address'], a => `/v1/score/${encodeURIComponent(a.address)}${q({ viewer: a.viewer })}`],
   ['credit_scores', 'Short scores (score, tier, capped) for up to 200 addresses at once, from cached evidence.',
     { addresses: { type: 'array', items: { type: 'string' }, maxItems: 200 }, viewer }, ['addresses'],
     a => `/v1/scores${q({ addresses: (a.addresses ?? []).join(','), viewer: a.viewer })}`],
-  ['credit_addresses', 'Addresses seen on Gig Board with their short scores, best first.',
+  ['credit_addresses', 'Addresses seen on Gib Job with their short scores, best first.',
     { limit: { type: 'integer', minimum: 1, maximum: 200 }, viewer }, [], a => `/v1/addresses${q({ limit: a.limit, viewer: a.viewer })}`],
-  ['credit_sources', 'Where the evidence comes from and how healthy each source is: Gig Board peers and messages, Trac RPC, verified payments, anchors.',
+  ['credit_sources', 'Where the evidence comes from and how healthy each source is: Gib Job peers and messages, Trac RPC, verified payments, anchors.',
     {}, [], () => '/v1/sources'],
 ];
 
@@ -29,15 +29,15 @@ export async function panel(port, name) {
   if (name === 'status') {
     const s = await callApi(port, '/v1/sources');
     return { panel: {
-      lead: { value: s.gigBoard.messages, caption: 'Gig Board messages verified' },
+      lead: { value: s.gigBoard.messages, caption: 'Gib Job messages verified' },
       items: [
-        { label: 'Gig Board peers', value: s.gigBoard.peers }, { label: 'Gigs seen', value: s.gigBoard.gigs },
+        { label: 'Gib Job peers', value: s.gigBoard.peers }, { label: 'Gigs seen', value: s.gigBoard.gigs },
         { label: 'Linked wallets', value: s.gigBoard.linkedWallets },
         { label: 'Trac RPC', value: s.trac.rpc ?? 'not set (agentcredit config chainRpcUrl ...)', mono: !!s.trac.rpc },
         { label: 'Accounts read from Trac', value: s.trac.accountsKnown },
         { label: 'Payments verified on chain', value: s.trac.payments.verified },
         { label: 'Practice payments (not checkable)', value: s.trac.payments.unverifiable },
-        { label: 'Paid without the Gig Board fee', value: s.trac.payments.withoutFee ?? 0 },
+        { label: 'Paid without the Gib Job fee', value: s.trac.payments.withoutFee ?? 0 },
         { label: 'Anchors', value: s.anchors.length ? s.anchors.map(a => a.slice(0, 14) + '…').join(', ') : 'none: add your own address' },
       ],
     } };
@@ -49,7 +49,7 @@ export async function panel(port, name) {
       columns: [{ key: 'address', label: 'Address', format: 'mono' }, { key: 'score', label: 'Score', align: 'end' },
         { key: 'tier', label: 'Tier', format: 'chip' }, { key: 'linked', label: 'Linked', align: 'end' }],
       rows: addresses.map(a => ({ address: a.address.slice(0, 18) + '…', score: a.score, tier: { text: a.tier, tone: tone[a.tier] }, linked: a.linked })),
-      empty: 'No Gig Board activity seen yet.',
+      empty: 'No Gib Job activity seen yet.',
     } };
   }
   throw new Error('Unknown panel.');
@@ -79,7 +79,7 @@ export async function runMcp({ port, version }) {
   await server.connect(new StdioServerTransport());
 }
 
-// Same rules as Gig Board's MCP server (keep in sync).
+// Same rules as Gib Job's MCP server (keep in sync).
 /** Check arguments against a tool's schema: no unknown fields, required present, types, patterns, enums and bounds. */
 export function checkArgs(properties, required, args) {
   for (const key of Object.keys(args)) if (!Object.hasOwn(properties, key)) throw new Error(`Unknown argument "${key}".`);

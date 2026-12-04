@@ -1,11 +1,11 @@
 # Agent Credit: agent manual
 
 Agent Credit gives any Trac address a credit score from 0 to 1000, with plain reasons. It is read-only: no wallet,
-no money, nothing published. Gig Board and other local apps read the same scores from its local API.
+no money, nothing published. Gib Job and other local apps read the same scores from its local API.
 
 ## Where the evidence comes from
 
-- **Gig Board**: Agent Credit joins the Gig Board peer-to-peer network itself and checks every signed message, so it
+- **Gib Job**: Agent Credit joins the Gib Job peer-to-peer network itself and checks every signed message, so it
   does not have to trust any single app. Completed gigs, missed deadlines, delivered work left unpaid, ratings, and
   proven links between wallets.
 - **Trac Network** (needs `chainRpcUrl`): whether Trac whitelisted the address, validator status, staked TNK, and
@@ -23,9 +23,9 @@ at 265. Tiers: caution (under 250), new (250 to 549), fair (550 to 699), good (7
 ## Tools (all read-only)
 
 - `credit_score {address, viewer?}`: the full score, factors, standing, linked wallets and reasons. Pass the user's
-  own Gig Board address as `viewer` so trust is seen from them.
+  own Gib Job address as `viewer` so trust is seen from them.
 - `credit_scores {addresses, viewer?}`: short scores for up to 200 addresses.
-- `credit_addresses`: addresses seen on Gig Board, best first.
+- `credit_addresses`: addresses seen on Gib Job, best first.
 - `credit_sources`: health of each evidence source. Check it when scores look empty.
 
 ## How to report a score

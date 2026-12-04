@@ -1,4 +1,4 @@
-// Local API on 127.0.0.1. Read-only routes are open to local apps (Gig Board uses them):
+// Local API on 127.0.0.1. Read-only routes are open to local apps (Gib Job uses them):
 //   GET /health
 //   GET /v1/score/<address>?viewer=<address>
 //   GET /v1/scores?addresses=<a>,<b>,...&viewer=<address>     (up to 200)
@@ -9,7 +9,7 @@
 // Requests whose Host header is not this loopback address are refused, so a web page cannot read scores through
 // DNS rebinding. No CORS headers are sent, so browsers cannot read responses cross-origin either.
 // Every answer carries x-agent-credit-proof: HMAC-SHA256 of the request path with a key kept in service.json (0600,
-// separate from the control token). Gig Board checks it, so another program that grabs this port while Agent Credit
+// separate from the control token). Gib Job checks it, so another program that grabs this port while Agent Credit
 // is off cannot pass off its own scores.
 import { createServer } from 'node:http';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
