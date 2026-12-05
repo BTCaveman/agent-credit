@@ -144,7 +144,8 @@ export class CreditService {
   async start() {
     if (this.useGossip && this.config.sources.gigBoard.enabled) {
       for (const network of this.config.sources.gigBoard.topics) {
-        const gossip = new Gossip({ network, bootstrap: this.bootstrap, ingest: raw => this.ingest(raw, { remote: true, network }),
+        const gossip = new Gossip({ network, bootstrap: this.bootstrap, dataDir: join(this.data, 'intercom', network.replace(/[^A-Za-z0-9_.-]/g, '_')),
+          ingest: raw => this.ingest(raw, { remote: true, network }),
           history: () => this.historyFor(network) });
         await gossip.start();
         this.gossips.push(gossip);

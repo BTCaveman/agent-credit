@@ -5,7 +5,7 @@ no money, nothing published. Gib Job and other local apps read the same scores f
 
 ## Where the evidence comes from
 
-- **Gib Job**: Agent Credit joins the Gib Job peer-to-peer network itself and checks every signed message, so it
+- **Gib Job**: Agent Credit joins Gib Job's Intercom channels (`gib-job/v1/<network>`) itself and checks every signed message, so it
   does not have to trust any single app. Completed gigs, missed deadlines, delivered work left unpaid, ratings, and
   proven links between wallets.
 - **Trac Network** (needs `chainRpcUrl`): whether Trac whitelisted the address, validator status, staked TNK, and
