@@ -1,32 +1,32 @@
 // Read-only client for a Trac Network (MSB) RPC. Agent Credit never signs or sends transactions.
 import { tnk } from './vendor/board.mjs';
+import { normalizeRpcUrl, rpcFetch, rpcErrorReason } from './vendor/rpc.mjs';
 
 const TIMEOUT_MS = 10_000;
 
 export class Chain {
   constructor({ url, fetchImpl = fetch, timeoutMs = TIMEOUT_MS }) {
-    if (!/^https?:\/\/[^\s]+$/.test(url ?? '')) throw new Error('Set chainRpcUrl to a Trac Network RPC (for example the local node the Trac Testnet Challenge app runs).');
-    this.url = url.replace(/\/+$/, '');
+    this.url = normalizeRpcUrl(url); // https anywhere, or http on localhost; refuses other schemes/hosts
     this.fetch = fetchImpl;
     this.timeoutMs = timeoutMs;
   }
 
   async #get(path) {
-    let response;
+    let status, text;
     try {
-      response = await this.fetch(this.url + path, { signal: AbortSignal.timeout(this.timeoutMs) });
+      ({ status, text } = await rpcFetch(this.fetch, this.url + path, { timeoutMs: this.timeoutMs }));
     } catch (error) {
-      throw new Error(error.name === 'TimeoutError' ? 'timed out' : `unreachable (${error.cause?.code ?? error.message})`);
+      throw new Error(rpcErrorReason(error)); // no URL or upstream text in the message
     }
     let json;
-    try { json = await response.json(); } catch { throw new Error(`bad response (HTTP ${response.status})`); }
-    return { status: response.status, json };
+    try { json = JSON.parse(text); } catch { throw new Error(`bad response (HTTP ${status})`); }
+    return { status, json };
   }
 
   /** Whitelist, validator and stake data for an address. */
   async account(address) {
     const { status, json } = await this.#get(`/v1/account/${address}?confirmed=true`);
-    if (status !== 200) throw new Error(json?.error ?? `HTTP ${status}`);
+    if (status !== 200) throw new Error(`HTTP ${status}`);
     if (json?.address !== address || typeof json.isWhitelisted !== 'boolean' || typeof json.isValidator !== 'boolean') {
       throw new Error('unexpected account format');
     }
@@ -39,7 +39,7 @@ export class Chain {
   async htlc(lockId) {
     const { status, json } = await this.#get(`/v1/htlc/${lockId}`);
     if (status === 404) return null;
-    if (status !== 200) throw new Error(json?.error ?? `HTTP ${status}`);
+    if (status !== 200) throw new Error(`HTTP ${status}`);
     const h = json?.htlc;
     if (!h || typeof h !== 'object') return null;
     if (typeof h.amount !== 'string' || !/^\d{1,40}$/.test(h.amount)) throw new Error('unexpected escrow format');

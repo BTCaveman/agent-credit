@@ -9,6 +9,7 @@ import { Uptime } from './uptime.mjs';
 import { verifyMessage, isAddress } from './vendor/protocol.mjs';
 import { Gossip } from './p2p.mjs';
 import { Chain } from './chain.mjs';
+import { rpcHost } from './vendor/rpc.mjs';
 import { CreditModel, STANDING, paymentClass } from './credit.mjs';
 import { feeProblems } from './vendor/fee.mjs';
 
@@ -112,6 +113,22 @@ export class CreditService {
     if (messages.length < loaded.length) {
       writeFileSync(this.messagesFile + '.tmp', messages.map(m => JSON.stringify(m) + '\n').join(''), { mode: 0o600 });
       renameSync(this.messagesFile + '.tmp', this.messagesFile);
+    }
+    // Prune and compact seen.jsonl to the kept messages, so an append-only file cannot grow without bound: one
+    // first-seen line and one topic line per kept id.
+    if (existsSync(this.seenFile)) {
+      const originalLines = readFileSync(this.seenFile, 'utf8').split('\n').filter(Boolean).length;
+      const keptIds = new Set(this.board.messages.keys());
+      for (const id of this.topics.keys()) if (!keptIds.has(id)) this.topics.delete(id);
+      const out = [];
+      for (const id of keptIds) {
+        if (seen.has(id)) out.push(JSON.stringify({ id, s: seen.get(id) }));
+        for (const n of this.topics.get(id) ?? []) out.push(JSON.stringify({ id, n }));
+      }
+      if (out.length < originalLines) {
+        writeFileSync(this.seenFile + '.tmp', out.map(l => l + '\n').join(''), { mode: 0o600 });
+        renameSync(this.seenFile + '.tmp', this.seenFile);
+      }
     }
   }
 
@@ -377,7 +394,7 @@ export class CreditService {
         gigs: this.board.gigs.size, linkedWallets: this.board.links.size,
       },
       trac: {
-        rpc: this.config.chainRpcUrl ?? null,
+        rpc: this.config.chainRpcUrl ? rpcHost(this.config.chainRpcUrl) : null, // host only; never the full URL
         accountsKnown: chain.filter(a => !a.error).length, accountErrors: chain.filter(a => a.error).length,
         lastError: chain.filter(a => a.error).sort((a, b) => b.checkedAt - a.checkedAt)[0]?.error ?? null,
         payments: {
