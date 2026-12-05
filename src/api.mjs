@@ -34,8 +34,8 @@ export async function serveApi(service, { data, port, onShutdown, onTicket }) {
       res.end(JSON.stringify(body));
     };
     if (!allowedHosts.has(req.headers.host ?? '')) return reply(403, { error: 'Forbidden host.' });
-    const url = new URL(req.url, `http://127.0.0.1:${port}`);
     try {
+      const url = new URL(req.url, `http://127.0.0.1:${port}`); // inside the try: a malformed URL answers 400, never crashes
       if (req.method === 'POST' && (url.pathname === '/v1/shutdown' || url.pathname === '/v1/ticket')) {
         const auth = Buffer.from(req.headers.authorization ?? '');
         const want = Buffer.from('Bearer ' + token);
@@ -86,13 +86,32 @@ export function readControl(data) {
   try { return JSON.parse(readFileSync(controlFile(data), 'utf8')); } catch { return null; }
 }
 
-/** GET a route of a running Agent Credit (used by the MCP server and the CLI). */
-export async function callApi(port, path, { timeoutMs = 30_000 } = {}) {
+export function readService(data) {
+  if (!existsSync(serviceFile(data))) return null;
+  try { return JSON.parse(readFileSync(serviceFile(data), 'utf8')); } catch { return null; }
+}
+
+/**
+ * GET a route of a running Agent Credit (used by the MCP server and the CLI). Pass `data` to verify the answer's
+ * x-agent-credit-proof against the key in service.json, so a program that grabbed the port while Agent Credit is off
+ * cannot pass off its own answers.
+ */
+export async function callApi(port, path, { timeoutMs = 30_000, data } = {}) {
+  // With `data`, read the proof key from service.json (0600) and verify the answer's x-agent-credit-proof, so a
+  // program that grabbed the port while Agent Credit is off cannot pass off its own answers.
+  const service = data !== undefined ? readService(data) : null;
   let response;
   try {
     response = await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     throw new Error(`Agent Credit is not reachable (${error.cause?.code ?? error.message}). Start it from AgentHub or run: agentcredit start`);
+  }
+  if (data !== undefined) {
+    const proof = Buffer.from(response.headers.get('x-agent-credit-proof') ?? '');
+    const want = Buffer.from(service?.proofKey ? answerProof(service.proofKey, path) : '');
+    if (!service?.proofKey || proof.length !== want.length || !timingSafeEqual(proof, want)) {
+      throw new Error('The answer on the Agent Credit port is not signed by your Agent Credit.');
+    }
   }
   const json = await response.json();
   if (!response.ok) throw new Error(json.error ?? `HTTP ${response.status}`);

@@ -1,6 +1,6 @@
 {
   "name": "agent-credit",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Credit scores for agents and their Trac addresses, built from verified on-chain and peer-to-peer records. Other apps can query it locally.",
   "private": true,
   "type": "module",

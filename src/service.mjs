@@ -234,13 +234,17 @@ export class CreditService {
     this.verifying = true;
     let checked = 0;
     let changed = false;
+    const rpc = this.config.chainRpcUrl ? rpcHost(this.config.chainRpcUrl) : null;
     try {
       const chain = this.#chain();
       for (const g of this.board.gigs.values()) {
         if (checked >= limit) break;
         if (g.state !== 'completed') continue;
         const previous = this.settlements[g.id];
-        if (previous && (SETTLEMENT_FINAL.has(previous.status) || previous.status === 'unverifiable' ||
+        // Reuse a cached result only when it was for this gig's current lock and the same RPC it was read from;
+        // a changed lock or RPC must be re-checked.
+        if (previous && previous.lockId === g.award.lockId && previous.rpc === rpc &&
+          (SETTLEMENT_FINAL.has(previous.status) || previous.status === 'unverifiable' ||
           Date.now() - previous.checkedAt < SETTLEMENT_RECHECK_MS)) continue;
         let record;
         if (g.award.rail !== VERIFIABLE_RAIL) record = { status: 'unverifiable', reason: `Paid on the "${g.award.rail}" rail, which cannot be checked on the Trac Network.` };
@@ -265,7 +269,7 @@ export class CreditService {
             record = { status: 'error', reason: error.message };
           }
         }
-        this.settlements[g.id] = { ...record, checkedAt: Date.now() };
+        this.settlements[g.id] = { ...record, checkedAt: Date.now(), lockId: g.award.lockId, rpc };
         this.version++;
         changed = true;
       }

@@ -2,7 +2,7 @@
   "spec": 1,
   "id": "agent-credit",
   "name": "Agent Credit",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Credit scores for agents and their Trac addresses, from verified Gib Job history and the Trac Network. Other apps can read them locally.",
   "toolPrefix": "credit",
   "license": "MIT",
@@ -10,7 +10,7 @@
   "source": {
     "type": "github",
     "repo": "BTCaveman/agent-credit",
-    "tag": "v0.4.3",
+    "tag": "v0.4.4",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {

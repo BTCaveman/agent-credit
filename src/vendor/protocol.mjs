@@ -1,4 +1,4 @@
-// Vendored from gib-job 0.7.3 (same author). Keep in sync: Agent Credit verifies Gib Job messages itself.
+// Vendored from gib-job 0.7.4 (same author). Keep in sync: Agent Credit verifies Gib Job messages itself.
 // Gib Job wire protocol: signed, content-addressed messages.
 // Every message is signed by the author's Trac wallet (ed25519). The author's Trac
 // address is their identity on the board, so reputation follows the address that gets paid.

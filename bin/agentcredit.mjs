@@ -70,7 +70,7 @@ async function start() {
 
 async function status() {
   if (!(await isRunning())) return { running: false, version: VERSION, data, port: port() };
-  return { running: true, version: VERSION, data, port: port(), ...(await callApi(port(), '/v1/sources')) };
+  return { running: true, version: VERSION, data, port: port(), ...(await callApi(port(), '/v1/sources', { data })) };
 }
 
 async function main() {
@@ -108,7 +108,7 @@ async function main() {
     }
     case 'mcp': {
       const { runMcp } = await import('../src/mcp.mjs');
-      return runMcp({ port: port(), version: VERSION });
+      return runMcp({ port: port(), data, version: VERSION });
     }
     case 'config': {
       privateDir(data);
@@ -119,8 +119,13 @@ async function main() {
         if (value === undefined) throw new Error('Usage: agentcredit config <key.path> <value>');
         const keys = sub.split('.');
         if (keys.some(k => !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k))) throw new Error('Config keys are letters, digits and _ separated by dots.');
+        if (keys.some(k => k === '__proto__' || k === 'prototype' || k === 'constructor')) throw new Error('That config key is not allowed.');
         let target = saved;
-        for (const key of keys.slice(0, -1)) target = target[key] ??= {};
+        // Descend only into own plain-object properties, never an inherited one, so a crafted path cannot reach a prototype.
+        for (const key of keys.slice(0, -1)) {
+          if (!Object.hasOwn(target, key) || typeof target[key] !== 'object' || target[key] === null) target[key] = {};
+          target = target[key];
+        }
         target[keys.at(-1)] = /^\d+$/.test(value) ? Number(value) : value === 'null' ? null : value;
         writeFileSync(file, JSON.stringify(saved, null, 2), { mode: 0o600 });
       }

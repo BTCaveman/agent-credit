@@ -25,9 +25,9 @@ export const TOOLS = [
     {}, [], () => '/v1/sources'],
 ];
 
-export async function panel(port, name) {
+export async function panel(port, name, data) {
   if (name === 'status') {
-    const s = await callApi(port, '/v1/sources');
+    const s = await callApi(port, '/v1/sources', { data });
     return { panel: {
       lead: { value: s.gigBoard.messages, caption: 'Gib Job messages verified' },
       items: [
@@ -43,7 +43,7 @@ export async function panel(port, name) {
     } };
   }
   if (name === 'addresses') {
-    const { addresses } = await callApi(port, '/v1/addresses?limit=50');
+    const { addresses } = await callApi(port, '/v1/addresses?limit=50', { data });
     const tone = { caution: 'bad', new: undefined, fair: 'ok', good: 'ok', excellent: 'ok' };
     return { panel: {
       columns: [{ key: 'address', label: 'Address', format: 'mono' }, { key: 'score', label: 'Score', align: 'end' },
@@ -55,7 +55,7 @@ export async function panel(port, name) {
   throw new Error('Unknown panel.');
 }
 
-export async function runMcp({ port, version }) {
+export async function runMcp({ port, data, version }) {
   const server = new Server({ name: 'agent-credit', version }, { capabilities: { tools: {} } });
   const all = [...TOOLS, ['credit_panel', 'Data for the AgentHub page panels. Agents can ignore this tool.',
     { name: { type: 'string', enum: ['status', 'addresses'] } }, ['name'], null]];
@@ -70,7 +70,7 @@ export async function runMcp({ port, version }) {
     const args = request.params.arguments ?? {};
     try {
       checkArgs(tool[2], tool[3], args);
-      const result = tool[0] === 'credit_panel' ? await panel(port, args.name) : await callApi(port, tool[4](args));
+      const result = tool[0] === 'credit_panel' ? await panel(port, args.name, data) : await callApi(port, tool[4](args), { data });
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: error.message }] };
