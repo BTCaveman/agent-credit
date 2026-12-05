@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // agentcredit start | stop | status | health | open | mcp | config [key value] | version   [--data DIR]
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -20,16 +21,48 @@ const data = resolve(flag('data') ?? process.env.AGENT_CREDIT_DATA ?? join(homed
 const out = value => process.stdout.write(JSON.stringify(value, null, 2) + '\n');
 const port = () => loadConfig(data).api.port;
 
-async function isRunning() {
+/**
+ * Who answers on this data folder's API port: 'ours' (signed with the proof key in this folder's service.json),
+ * 'other-agent-credit' (an Agent Credit with another data folder), 'other' (some other program) or 'none'.
+ */
+async function probe() {
+  let response;
   try {
-    const health = await callApi(port(), '/health', { timeoutMs: 2000 });
-    return health.app === 'agent-credit';
-  } catch { return false; }
+    response = await fetch(`http://127.0.0.1:${port()}/health`, { signal: AbortSignal.timeout(2000) });
+  } catch { return 'none'; }
+  try {
+    await callApi(port(), '/health', { timeoutMs: 2000, data });
+    return 'ours';
+  } catch {}
+  const health = await response.json().catch(() => null);
+  return health?.app === 'agent-credit' ? 'other-agent-credit' : 'other';
+}
+
+const isRunning = async () => (await probe()) === 'ours';
+
+/** The process listening on a TCP port, if lsof can tell ("node (pid 123)"); null otherwise. */
+function portHolder(p) {
+  try {
+    const out = execFileSync('lsof', ['-nP', `-iTCP:${p}`, '-sTCP:LISTEN', '-Fpc'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const pid = /^p(\d+)$/m.exec(out)?.[1];
+    const name = /^c(.+)$/m.exec(out)?.[1];
+    return pid ? `${name ?? 'process'} (pid ${pid})` : null;
+  } catch { return null; }
+}
+
+function portTaken(state) {
+  const p = port();
+  const holder = portHolder(p);
+  const who = state === 'other-agent-credit' ? 'another Agent Credit (with a different data folder)' : 'another program';
+  return new Error(`Port ${p} is held by ${who}${holder ? `: ${holder}` : ''}, not by the Agent Credit of ${data}. ` +
+    `Stop it, or give this one its own port: agentcredit config api.port <port> --data ${data}`);
 }
 
 async function start() {
   privateDir(data);
-  if (await isRunning()) throw new Error('Agent Credit is already running.');
+  const state = await probe();
+  if (state === 'ours') throw new Error('Agent Credit is already running.');
+  if (state !== 'none') throw portTaken(state);
   const config = loadConfig(data);
   const service = new CreditService({ data, config });
   let api;
@@ -69,7 +102,10 @@ async function start() {
 }
 
 async function status() {
-  if (!(await isRunning())) return { running: false, version: VERSION, data, port: port() };
+  const state = await probe();
+  if (state !== 'ours') {
+    return { running: false, version: VERSION, data, port: port(), ...(state !== 'none' && { error: portTaken(state).message }) };
+  }
   return { running: true, version: VERSION, data, port: port(), ...(await callApi(port(), '/v1/sources', { data })) };
 }
 
