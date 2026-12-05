@@ -144,6 +144,13 @@ function readFactors(s) {
     helps.push({ label: st.validator ? 'Runs a Trac Network validator' : st.whitelisted ? 'Verified identity on the Trac Network' : 'Has TNK staked',
       detail: `Adds ${st.bonus} points${st.via ? ' (through a linked wallet)' : ''}.`, value: 1, bonus: st.bonus });
   }
+  const rs = s.reset;
+  if (rs && !rs.unknown && rs.points > 0) {
+    helps.push({ label: 'Plays fair in RESET’s Mine', detail: `${rs.clean} clean round${rs.clean === 1 ? '' : 's'}, no strikes. Adds ${rs.points} points${rs.via ? ' (through a linked wallet)' : ''}.`, value: 1, bonus: rs.points });
+  }
+  if (rs && !rs.unknown && rs.points < 0) {
+    holds.push({ label: 'Overclaimed in RESET’s Mine', detail: `${rs.strikes} live strike${rs.strikes === 1 ? '' : 's'} for asking for more than a fair share. Takes ${-rs.points} points off${rs.via ? ' (through a linked wallet)' : ''}.`, value: 0, bonus: rs.points });
+  }
   if (s.capped) holds.push({ label: 'No one you trust has vouched for them yet', detail: 'Until they do, the score is held at 549 at most.', value: 0 });
   return { helps, holds, unknown };
 }
@@ -222,6 +229,7 @@ function personPage(page, address) {
           c.practice ? tile(c.practice, 'practice gigs (not counted)') : null,
           tile(c.counterparties, 'people worked with'), tile(c.trustedCounterparties, 'trusted by you')), { cls: 'span-7' }),
         section('Trac Network', tracText(st, s.chainError), { cls: 'span-5' })),
+      section('RESET', resetText(s.reset), { sub: 'Their public record in RESET’s Mine, where each round’s claimers share a payout. Asking for more than a fair share earns a strike.' }),
       s.linkedWallets?.length ? section('Linked wallets', h('div', { class: 'stack' }, s.linkedWallets.map(a => person(a))),
         { sub: 'Wallets they proved they own. Their Trac standing counts here too.' }) : null,
       section('Gig history', act.length ? table({
@@ -260,6 +268,20 @@ function tracText(st, error) {
   return h('div', null, lines.map(l => h('p', { text: l })),
     st.bonus ? h('p', { class: 'bonus', text: `+${st.bonus} points` }) : null,
     h('p', { class: 'muted small' }, 'Checked ', fmt.time(st.checkedAt), '.'));
+}
+function resetText(r) {
+  if (!r || r.unknown) return h('p', { class: 'muted', text: 'Not checked yet, or RESET is switched off (see How it works).' });
+  if (!r.played) return h('div', null, h('p', { text: 'Hasn’t played RESET’s Mine. That neither helps nor hurts.' }),
+    h('p', { class: 'muted small' }, 'Checked ', fmt.time(r.checkedAt), '.'));
+  const lines = [
+    r.strikes ? `${r.strikes} live strike${r.strikes === 1 ? '' : 's'}: asked the Mine for more than a fair share.` : 'No strikes: never asked for more than a fair share lately.',
+    `${r.clean} clean round${r.clean === 1 ? '' : 's'} since the last strike.`,
+    `${fmt.num(r.depositCoins)} coins locked in the Mine.`,
+  ];
+  if (r.via) lines.push('Shown through a wallet they linked.');
+  return h('div', null, lines.map(l => h('p', { text: l })),
+    r.points ? h('p', { class: r.points > 0 ? 'bonus' : 'note warn', text: `${r.points > 0 ? '+' : '−'}${Math.abs(r.points)} points` }) : null,
+    h('p', { class: 'muted small' }, 'Checked ', fmt.time(r.checkedAt), '.'));
 }
 const phaseWord = p => {
   const map = { open: 'Taking offers', awarded: 'In progress', delivered: 'Waiting for review', rejected: 'Sent back', completed: 'Done', withdrawn: 'Withdrawn', expired: 'Expired',
@@ -363,6 +385,9 @@ function health(o) {
     s.trac.rpc ? (s.trac.accountErrors && !s.trac.accountsKnown ? ['bad', 'Can’t read from your Trac node. Its address may have changed.']
       : ['ok', `Reading the Trac Network through your node (${s.trac.accountsKnown} accounts checked).`])
       : ['warn', 'Not connected to the Trac Network, so payments and verified identities can’t be confirmed.'],
+    !s.reset?.enabled ? ['warn', 'RESET is switched off, so fair play in its Mine isn’t counted.']
+      : s.reset.accountErrors && !s.reset.accountsKnown ? ['bad', 'Can’t reach the RESET gateway right now. It keeps trying.']
+      : ['ok', `Reading RESET’s Mine through ${s.reset.gateway} (${s.reset.players} player${s.reset.players === 1 ? '' : 's'} seen).`],
     o.config.anchors.length ? ['ok', `Seen from ${o.config.anchors.length === 1 ? 'your address' : `your ${o.config.anchors.length} trusted addresses`}.`]
       : ['warn', 'You haven’t told Agent Credit who you are, so trust isn’t personal yet.'],
   ];
@@ -500,6 +525,8 @@ async function howPage(page) {
       h('li', { text: `Verified (whitelisted) identity on the Trac Network: +${o.model.standing.whitelisted}` }),
       h('li', { text: `Runs a Trac validator: +${o.model.standing.validator}` }),
       h('li', { text: `TNK staked: up to +${o.model.standing.stakeMax} (full at ${o.model.standing.stakeFullTnk} TNK)` }),
+      h('li', { text: `Fair play in RESET’s Mine: up to +${o.model.reset.cleanMax} for clean rounds (full at ${o.model.reset.cleanFullRounds}) and up to +${o.model.reset.depositMax} for coins locked` }),
+      h('li', { text: `Each live RESET strike (asking for more than a fair share): −${o.model.reset.strikePenalty}` }),
       h('li', { class: 'muted', text: `Without anyone you trust vouching for them, and without a verified identity, a score stays at ${o.model.unconnectedCap} or below.` }))),
     section('Trust is personal', h('div', null,
       h('p', { text: 'The same person can score differently for different people. Your score for someone grows when people you trust worked with them and were happy, directly or through others (each step counts half as much).' }),
@@ -511,6 +538,7 @@ async function howPage(page) {
     section('Change settings', h('div', { class: 'stack' },
       h('p', { class: 'muted', text: 'Agent Credit only reads; its sources are set in the terminal. Restart it from AgentHub afterwards.' }),
       field('Connect to your Trac node (the Trac Testnet Challenge app shows its address)', command('agentcredit config chainRpcUrl http://127.0.0.1:PORT')),
+      field('Read fair play from RESET’s Mine (true or false)', command('agentcredit config sources.reset.enabled true')),
       field('Count verified Trac identities as trusted', command('agentcredit config trustTracWhitelisted true')),
       field('Dashboard port', command('agentcredit config dashboard.port 47321')))),
   );

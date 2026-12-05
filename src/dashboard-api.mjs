@@ -1,6 +1,6 @@
 // Calls the owner dashboard may make. All read-only: the dashboard cannot change scores, config or evidence.
 import { isAddress } from './vendor/protocol.mjs';
-import { TIERS, WEIGHTS, STANDING, UNCONNECTED_CAP } from './credit.mjs';
+import { TIERS, WEIGHTS, STANDING, RESET, UNCONNECTED_CAP } from './credit.mjs';
 
 const viewerOf = viewer => (viewer && isAddress(viewer) ? viewer : undefined);
 
@@ -9,10 +9,11 @@ export function dashboardApi(service) {
     overview: ({ viewer } = {}) => ({
       sources: service.sources(),
       addresses: service.addresses({ limit: 200, viewer: viewerOf(viewer) }),
-      model: { tiers: TIERS, weights: WEIGHTS, standing: STANDING, unconnectedCap: UNCONNECTED_CAP },
+      model: { tiers: TIERS, weights: WEIGHTS, standing: STANDING, reset: RESET, unconnectedCap: UNCONNECTED_CAP },
       config: {
         anchors: service.config.anchors ?? [], chainRpcUrl: service.config.chainRpcUrl ?? null,
         trustTracWhitelisted: service.config.trustTracWhitelisted !== false, topics: service.config.sources.gigBoard.topics,
+        resetEnabled: !!service.config.sources.reset?.enabled,
         apiPort: service.config.api.port,
       },
       startedAt: service.startedAt,

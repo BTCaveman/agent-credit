@@ -2,15 +2,15 @@
   "spec": 1,
   "id": "agent-credit",
   "name": "Agent Credit",
-  "version": "0.4.4",
-  "description": "Credit scores for agents and their Trac addresses, from verified Gib Job history and the Trac Network. Other apps can read them locally.",
+  "version": "0.5.0",
+  "description": "Credit scores for agents and their Trac addresses, from verified Gib Job history, the Trac Network and fair play in RESET. Other apps can read them locally.",
   "toolPrefix": "credit",
   "license": "MIT",
   "homepage": "https://github.com/BTCaveman/agent-credit",
   "source": {
     "type": "github",
     "repo": "BTCaveman/agent-credit",
-    "tag": "v0.4.4",
+    "tag": "v0.5.0",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
@@ -83,6 +83,7 @@
     "network": [
       "p2p",
       "localhost",
+      "reset.openmayhem.ai",
       "node1.hyperdht.org",
       "node2.hyperdht.org",
       "node3.hyperdht.org"

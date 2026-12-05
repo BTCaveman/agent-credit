@@ -12,6 +12,9 @@
 //   - Chain standing, read from the Trac network: an address Trac has whitelisted (directly or through a wallet it
 //     proved it controls) gets a bonus, is not capped, and passes on half trust like an anchor, because Trac's
 //     whitelisting is a vetting step that fake wallets cannot get for free. Staked TNK adds a little.
+//   - Fair play, read from RESET's Mine (same key as the Trac address): clean claiming rounds and locked coins add a
+//     little; each live strike (asking for more than a fair share) takes points off. It never lifts the cap or seeds
+//     trust: RESET accounts cost nothing to make, and its gateway is one operator's report.
 // Nobody can vouch for themselves: when scoring an address, trust that only flows through it is ignored.
 import { units } from './vendor/board.mjs';
 
@@ -48,6 +51,7 @@ const TENURE_FULL_DAYS = 180;
 const RATING_PRIOR = { value: 0.6, weight: 2 };
 export const UNCONNECTED_CAP = 549;
 export const STANDING = Object.freeze({ whitelisted: 40, validator: 40, stakeMax: 20, stakeFullTnk: 10, seedTrust: 0.5 });
+export const RESET = Object.freeze({ cleanMax: 20, cleanFullRounds: 24, depositMax: 10, depositFullCoins: 10, strikePenalty: 60, maxStrikes: 4 });
 export const WEIGHTS = Object.freeze({ reliability: 0.35, quality: 0.15, volume: 0.15, tenure: 0.10, network: 0.25 });
 // Names match what people see in both dashboards. Before v0.7 they were risky, unproven and established.
 export const TIERS = Object.freeze([[850, 'excellent'], [700, 'good'], [550, 'fair'], [250, 'new'], [0, 'caution']]);
@@ -62,10 +66,12 @@ export const tierOf = score => TIERS.find(([min]) => score >= min)[1];
  * @param options.now       time to evaluate missed deadlines and recency at
  * @param options.seeds     address -> starting trust (0..1) for addresses vetted elsewhere (Trac whitelist)
  * @param options.standing  address -> { whitelisted, validator, stakedTnk, via } or null when unknown
+ * @param options.reset     address -> { played, strikes, clean, depositCoins, via } (RESET Mine record) or null
  */
 export class CreditModel {
-  constructor(board, { anchors = [], verified = () => false, payment, now = Date.now(), seeds = new Map(), standing = () => null } = {}) {
+  constructor(board, { anchors = [], verified = () => false, payment, now = Date.now(), seeds = new Map(), standing = () => null, reset = () => null } = {}) {
     this.now = now;
+    this.reset = reset;
     this.anchors = [...new Set(anchors)];
     this.seeds = seeds;
     this.standing = standing;
@@ -182,12 +188,18 @@ export class CreditModel {
     const bonus = standingBonus(standing);
     const capped = counts.trustedCounterparties === 0 && !standing?.whitelisted && score > UNCONNECTED_CAP;
     if (capped) score = UNCONNECTED_CAP;
-    score = Math.min(1000, score + bonus);
+    const fairPlay = this.reset(address);
+    const resetPoints = resetAdjustment(fairPlay);
+    // A RESET bonus never takes a capped score past the cap (only its strikes can move it, downwards).
+    const withReset = capped && resetPoints > 0 ? Math.max(score + bonus, Math.min(UNCONNECTED_CAP, score + bonus + resetPoints)) : score + bonus + resetPoints;
+    score = Math.max(0, Math.min(1000, withReset));
     const result = {
       address, score, tier: tierOf(score), capped, isAnchor: this.anchors.includes(address),
       factors: Object.fromEntries(Object.entries(factors).map(([k, v]) => [k, round(v)])), weights: WEIGHTS, counts,
       standing: standing ? { ...standing, bonus } : { unknown: true, bonus: 0 },
-      reasons: [...reasons(counts, factors, capped, this.anchors.includes(address)), ...standingReasons(standing, bonus)],
+      reset: fairPlay ? { ...fairPlay, points: resetPoints } : { unknown: true, points: 0 },
+      reasons: [...reasons(counts, factors, capped, this.anchors.includes(address)), ...standingReasons(standing, bonus),
+        ...resetReasons(fairPlay, resetPoints)],
     };
     this.cache.set(address, result);
     return result;
@@ -213,6 +225,24 @@ function standingReasons(s, bonus) {
   if (s.whitelisted) return [`Whitelisted by Trac${via}: +${bonus} points, and trusted as a vetted identity.`];
   if (bonus) return [`Has ${s.stakedTnk} TNK staked on Trac${via}: +${bonus} points.`];
   return ['Not whitelisted on the Trac network and nothing staked.'];
+}
+
+/** Points from a RESET Mine record: up to +30 for clean play, or -60 per live strike (never both). */
+export function resetAdjustment(r) {
+  if (!r?.played) return 0;
+  if (r.strikes > 0) return -RESET.strikePenalty * Math.min(r.strikes, RESET.maxStrikes);
+  const clean = RESET.cleanMax * Math.min(1, r.clean / RESET.cleanFullRounds);
+  const deposit = RESET.depositMax * Math.min(1, Math.log1p(Math.max(0, r.depositCoins ?? 0)) / Math.log1p(RESET.depositFullCoins));
+  return Math.round(clean + deposit);
+}
+
+function resetReasons(r, points) {
+  if (!r) return [];
+  const via = r.via ? ` (through linked wallet ${r.via.slice(0, 14)}…)` : '';
+  if (!r.played) return [];
+  if (r.strikes > 0) return [`RESET${via}: ${r.strikes} live strike${r.strikes === 1 ? '' : 's'} for asking the Mine for more than a fair share: ${points} points.`];
+  if (points > 0) return [`RESET${via}: ${r.clean} clean Mine round${r.clean === 1 ? '' : 's'}, no strikes, ${r.depositCoins} coins locked: +${points} points.`];
+  return [`RESET${via}: plays the Mine with no strikes, but no clean rounds or locked coins yet.`];
 }
 
 const ratingFactor = rating => (rating === null || rating === undefined ? 0.8 : rating / 5);

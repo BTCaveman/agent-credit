@@ -21,7 +21,7 @@ export const TOOLS = [
     a => `/v1/scores${q({ addresses: (a.addresses ?? []).join(','), viewer: a.viewer })}`],
   ['credit_addresses', 'Addresses seen on Gib Job with their short scores, best first.',
     { limit: { type: 'integer', minimum: 1, maximum: 200 }, viewer }, [], a => `/v1/addresses${q({ limit: a.limit, viewer: a.viewer })}`],
-  ['credit_sources', 'Where the evidence comes from and how healthy each source is: Gib Job peers and messages, Trac RPC, verified payments, anchors.',
+  ['credit_sources', 'Where the evidence comes from and how healthy each source is: Gib Job peers and messages, Trac RPC, verified payments, RESET gateway, anchors.',
     {}, [], () => '/v1/sources'],
 ];
 
@@ -36,6 +36,8 @@ export async function panel(port, name, data) {
         { label: 'Trac RPC', value: s.trac.rpc ?? 'not set (agentcredit config chainRpcUrl ...)', mono: !!s.trac.rpc },
         { label: 'Accounts read from Trac', value: s.trac.accountsKnown },
         { label: 'Payments verified on chain', value: s.trac.payments.verified },
+        { label: 'RESET gateway', value: s.reset?.gateway ?? 'off (agentcredit config sources.reset.enabled true)', mono: !!s.reset?.gateway },
+        { label: 'RESET Mine players seen', value: s.reset ? `${s.reset.players} (${s.reset.withStrikes} with strikes)` : 0 },
         { label: 'Practice payments (not checkable)', value: s.trac.payments.unverifiable },
         { label: 'Paid without the Gib Job fee', value: s.trac.payments.withoutFee ?? 0 },
         { label: 'Anchors', value: s.anchors.length ? s.anchors.map(a => a.slice(0, 14) + '…').join(', ') : 'none: add your own address' },

@@ -1,6 +1,7 @@
 // CreditService: collects evidence and computes credit scores.
 //   - Gib Job: joins its peer-to-peer topics as an ordinary peer and verifies every signed message itself.
 //   - Trac Network: reads whitelist, validator and stake data, and checks that escrows were really claimed.
+//   - RESET: reads each address's public Mine record (strikes, clean rounds, locked coins) from a RESET gateway.
 // Everything it serves is read-only. It holds no wallet and never moves money.
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import { Gossip } from './p2p.mjs';
 import { Chain } from './chain.mjs';
 import { rpcHost } from './vendor/rpc.mjs';
 import { CreditModel, STANDING, paymentClass } from './credit.mjs';
+import { ResetGateway, DEFAULT_GATEWAY } from './reset.mjs';
 import { feeProblems } from './vendor/fee.mjs';
 
 const HOUR = 3_600_000;
@@ -18,6 +20,7 @@ const SETTLEMENT_RECHECK_MS = 6 * HOUR;
 const SETTLEMENT_FINAL = new Set(['verified', 'failed', 'no-fee']);
 const CHAIN_TTL_MS = 6 * HOUR;
 const CHAIN_ERROR_TTL_MS = 30 * 60_000;
+const RESET_TTL_MS = HOUR; // a Mine round is six Bitcoin blocks, about an hour
 const VERIFIABLE_RAIL = 'trac-htlc'; // practice (mock) payments live in a local file and cannot be checked from outside
 
 export const DEFAULTS = Object.freeze({
@@ -26,7 +29,10 @@ export const DEFAULTS = Object.freeze({
   anchors: [],               // addresses you trust (put your own Gib Job address here)
   chainRpcUrl: null,         // Trac Network RPC, e.g. the Trac Testnet Challenge node
   trustTracWhitelisted: true,
-  sources: { gigBoard: { enabled: true, topics: ['testnet:mock', 'testnet:trac-htlc'] } },
+  sources: {
+    gigBoard: { enabled: true, topics: ['testnet:mock', 'testnet:trac-htlc'] },
+    reset: { enabled: true, gatewayUrl: DEFAULT_GATEWAY }, // RESET Mine records (fair play); read-only
+  },
 });
 
 export function privateDir(path) {
@@ -49,7 +55,7 @@ export function loadConfig(data) {
   const saved = readJson(join(data, 'config.json'), {});
   const config = {
     ...DEFAULTS, ...saved, api: { ...DEFAULTS.api, ...saved.api }, dashboard: { ...DEFAULTS.dashboard, ...saved.dashboard },
-    sources: { gigBoard: { ...DEFAULTS.sources.gigBoard, ...saved.sources?.gigBoard } },
+    sources: { gigBoard: { ...DEFAULTS.sources.gigBoard, ...saved.sources?.gigBoard }, reset: { ...DEFAULTS.sources.reset, ...saved.sources?.reset } },
   };
   // The CLI stores values as strings; accept comma-separated lists.
   for (const list of [['anchors'], ['sources', 'gigBoard', 'topics']]) {
@@ -58,6 +64,7 @@ export function loadConfig(data) {
     if (typeof holder[key] === 'string') holder[key] = holder[key].split(',').map(x => x.trim()).filter(Boolean);
   }
   if (typeof config.trustTracWhitelisted === 'string') config.trustTracWhitelisted = config.trustTracWhitelisted !== 'false';
+  for (const source of Object.values(config.sources)) if (typeof source.enabled === 'string') source.enabled = source.enabled !== 'false';
   return config;
 }
 
@@ -81,6 +88,8 @@ export class CreditService {
     this.chainFile = join(data, 'chain.json');
     this.settlements = readJson(this.settlementsFile, {});
     this.chainData = readJson(this.chainFile, {});
+    this.resetFile = join(data, 'reset.json');
+    this.resetData = readJson(this.resetFile, {}); // address -> RESET Mine record, or { error }
     this.historyFile = join(data, 'history.json');
     this.scoreHistory = readJson(this.historyFile, {}); // address -> [[ms, score], ...] from the anchors' view
     this.version = 0;          // bumps when evidence changes, to refresh cached models
@@ -143,8 +152,10 @@ export class CreditService {
     }
     const background = () => {
       this.verifySettlements().catch(() => {});
-      this.refreshChain({ addresses: this.boardAddresses(), limit: 50 }).catch(() => {})
-        .finally(() => { try { this.recordHistory(); } catch {} });
+      Promise.allSettled([
+        this.refreshChain({ addresses: this.boardAddresses(), limit: 50 }),
+        this.refreshReset({ addresses: this.boardAddresses(), limit: 50 }),
+      ]).finally(() => { try { this.recordHistory(); } catch {} });
     };
     this.timer = setInterval(background, 5 * 60_000);
     this.timer.unref?.();
@@ -228,6 +239,50 @@ export class CreditService {
     return { fetched };
   }
 
+  #reset() {
+    const source = this.config.sources.reset;
+    if (!source?.enabled) return null;
+    return new ResetGateway({ url: source.gatewayUrl || DEFAULT_GATEWAY, ...(this.fetchImpl && { fetchImpl: this.fetchImpl }) });
+  }
+
+  /** Read RESET Mine records for addresses (cached 1 hour; failures retried after 30 minutes). */
+  async refreshReset({ addresses = [], limit = 20 } = {}) {
+    const gateway = this.#reset();
+    if (!gateway) return { fetched: 0 };
+    let fetched = 0;
+    for (const address of [...new Set(addresses)].filter(isAddress)) {
+      if (fetched >= limit) break;
+      const known = this.resetData[address];
+      if (known && Date.now() - known.checkedAt < (known.error ? CHAIN_ERROR_TTL_MS : RESET_TTL_MS)) continue;
+      fetched++;
+      let entry;
+      try { entry = { ...(await gateway.account(address)), checkedAt: Date.now() }; } catch (error) { entry = { error: error.message, checkedAt: Date.now() }; }
+      this.resetData[address] = entry;
+      this.version++;
+    }
+    if (fetched) writeJsonPrivate(this.resetFile, this.resetData);
+    return { fetched };
+  }
+
+  // RESET record of an address and its linked wallets: the most strikes and the best clean record any of them has.
+  // Taking the worst strike count means a strike cannot be hidden behind a clean linked wallet.
+  #resetRecord(address) {
+    if (!this.config.sources.reset?.enabled) return null;
+    let worst = null, best = null;
+    for (const candidate of [address, ...this.board.linksOf(address)]) {
+      const r = this.resetData[candidate];
+      if (!r || r.error || !r.played) continue;
+      const entry = { played: true, strikes: r.strikes, clean: r.clean, depositCoins: r.depositCoins,
+        ...(candidate !== address && { via: candidate }), checkedAt: new Date(r.checkedAt).toISOString() };
+      if (!worst || entry.strikes > worst.strikes) worst = entry;
+      if (!best || entry.clean + entry.depositCoins > best.clean + best.depositCoins) best = entry;
+    }
+    if (worst?.strikes > 0) return worst;
+    if (best) return best;
+    const own = this.resetData[address];
+    return own && !own.error ? { played: false, strikes: 0, clean: 0, depositCoins: 0, checkedAt: new Date(own.checkedAt).toISOString() } : null;
+  }
+
   /** Check on the Trac Network that completed gigs were really paid. Practice-rail gigs cannot be checked. */
   async verifySettlements({ limit = 25 } = {}) {
     if (this.verifying) return { checked: 0 };
@@ -307,7 +362,7 @@ export class CreditService {
       }
     }
     const model = new CreditModel(this.board, {
-      anchors, seeds, now: now ?? Date.now(), standing: address => this.#standing(address),
+      anchors, seeds, now: now ?? Date.now(), standing: address => this.#standing(address), reset: address => this.#resetRecord(address),
       // A practice-rail payment is test coins, so it never counts, checked or not.
       payment: gig => this.board.gigs.get(gig)?.award?.rail !== VERIFIABLE_RAIL ? 'practice' : paymentClass(this.settlements[gig], now ?? Date.now()),
     });
@@ -361,13 +416,17 @@ export class CreditService {
     if (viewer !== undefined && viewer !== null && !isAddress(viewer)) throw new Error('viewer must be a Trac address.');
     if (now !== undefined && !Number.isFinite(now)) throw new Error('now must be a time in milliseconds.');
     let chainError;
-    try { await this.refreshChain({ addresses: [address, ...this.board.linksOf(address)] }); } catch (error) { chainError = error.message; }
+    const mine = [address, ...this.board.linksOf(address)];
+    await Promise.all([
+      this.refreshChain({ addresses: mine }).catch(error => { chainError = error.message; }),
+      this.refreshReset({ addresses: mine }).catch(() => {}),
+    ]);
     return {
       ...this.model(viewer ?? undefined, now).score(address), viewer: viewer ?? null,
       linkedWallets: this.board.linksOf(address), ...(chainError && { chainError }),
       source: 'agent-credit',
       note: 'Seen from the viewer and the configured anchors: trust flows along completed, verified gigs and from ' +
-        'Trac-whitelisted identities. A guide for deciding, not a guarantee.',
+        'Trac-whitelisted identities; RESET Mine strikes and clean rounds adjust it a little. A guide for deciding, not a guarantee.',
     };
   }
 
@@ -409,6 +468,16 @@ export class CreditService {
           withoutFee: settled.filter(s => s.status === 'no-fee').length,
         },
       },
+      reset: (() => {
+        const records = Object.values(this.resetData);
+        return {
+          enabled: !!this.config.sources.reset?.enabled,
+          gateway: this.config.sources.reset?.enabled ? rpcHost(this.config.sources.reset.gatewayUrl || DEFAULT_GATEWAY) : null,
+          accountsKnown: records.filter(r => !r.error).length, players: records.filter(r => !r.error && r.played).length,
+          withStrikes: records.filter(r => !r.error && r.strikes > 0).length, accountErrors: records.filter(r => r.error).length,
+          lastError: records.filter(r => r.error).sort((a, b) => b.checkedAt - a.checkedAt)[0]?.error ?? null,
+        };
+      })(),
       anchors: this.config.anchors, trustTracWhitelisted: this.config.trustTracWhitelisted !== false,
     };
   }

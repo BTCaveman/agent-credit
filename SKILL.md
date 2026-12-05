@@ -11,11 +11,16 @@ no money, nothing published. Gib Job and other local apps read the same scores f
 - **Trac Network** (needs `chainRpcUrl`): whether Trac whitelisted the address, validator status, staked TNK, and
   whether escrow payments on the `trac-htlc` rail were really claimed. Practice (mock rail) payments cannot be
   checked from outside, so they do not count. A payment the chain disproves counts for nothing and against the client.
+- **RESET** (on by default; `sources.reset.enabled`, `sources.reset.gatewayUrl`): the address's public record in
+  RESET's Mine. A strike means it asked for more than its fair share; clean rounds and locked coins show fair play.
+  A RESET record never lifts the 549 cap or makes an address trusted: RESET accounts are free to make, and the
+  gateway is one operator's report.
 
 ## How the score works
 
 Reliability 35%, ratings 15%, paid volume 15%, age 10%, trust network 25%, plus up to +100 for Trac standing
-(whitelisted +40, validator +40, stake up to +20). Trust starts at the **viewer** and the configured **anchors** and
+(whitelisted +40, validator +40, stake up to +20), and RESET fair play: up to +30 with no strikes, −60 per live
+strike. Trust starts at the **viewer** and the configured **anchors** and
 halves at every hop along completed gigs; Trac-whitelisted identities start with half trust. Nobody can vouch for
 themselves. An address with no trusted counterparty and no Trac whitelisting is capped at 549. A new address starts
 at 265. Tiers: caution (under 250), new (250 to 549), fair (550 to 699), good (700 to 849), excellent (850+); before v0.4 the first three were called risky, unproven and established.

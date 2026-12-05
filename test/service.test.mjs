@@ -12,6 +12,8 @@ import { signMessage, signLinkProof } from '../src/vendor/protocol.mjs';
 import { hashOf, units } from '../src/vendor/board.mjs';
 import { FEE_RECIPIENTS, feeUnits } from '../src/vendor/fee.mjs';
 import { newWallet, tempDir, until } from './helpers.mjs';
+import { tracKeyHex, ResetGateway } from '../src/reset.mjs';
+import { resetAdjustment, CreditModel } from '../src/credit.mjs';
 
 const TNK = 10n ** 18n;
 const HOUR = 3_600_000;
@@ -61,9 +63,31 @@ async function fakeTrac(t) {
   return { url: `http://127.0.0.1:${server.address().port}`, state };
 }
 
+// RESET is off in tests unless a test turns it on against a fake gateway: tests never reach the real one.
 function service(t, config = {}) {
-  return new CreditService({ data: tempDir(t), gossip: false, config: { ...DEFAULTS, ...config } });
+  return new CreditService({ data: tempDir(t), gossip: false,
+    config: { ...DEFAULTS, ...config, sources: { ...DEFAULTS.sources, reset: { enabled: false }, ...config.sources } } });
 }
+
+// A fake RESET gateway: key (64 hex) -> { balance, deposit, strikes, clean, last }.
+async function fakeReset(t) {
+  const state = { accounts: {}, hits: 0, keys: [] };
+  const server = createServer((req, res) => {
+    state.hits++;
+    const [, v1, kind, key] = new URL(req.url, 'http://x').pathname.split('/');
+    if (v1 !== 'v1' || kind !== 'account' || !/^[0-9a-f]{64}$/.test(key)) { res.writeHead(404); return res.end('{}'); }
+    state.keys.push(key);
+    const a = state.accounts[key] ?? {};
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ balance: a.balance ?? '0', deposit: a.deposit ?? '0', exits: [], moves_this_height: 0,
+      mine: { r: 1521, claim: null, fair_share_estimate: '0', strikes: a.strikes ?? 0, clean: a.clean ?? 0,
+        last_result: a.last ? { r: 1500, address: key, fair: '100', amount: a.last.amount ?? '100', penalty: a.last.penalty ?? '0', strikes: 0, clean: 0 } : null } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { url: `http://127.0.0.1:${server.address().port}`, state };
+}
+const resetOn = url => ({ sources: { reset: { enabled: true, gatewayUrl: url } } });
 
 test('scores a newcomer at 265 and explains it; refuses non-addresses', async t => {
   const s = service(t);
@@ -361,3 +385,87 @@ test('over the network: a peer on the practice topic never receives real-board m
   assert.ok(practice.messages.every(m => !heard[realNet].has(m.id)), 'no practice message on the real board');
   assert.ok(real.messages.every(m => !heard[practiceNet].has(m.id)), 'no real message on the practice board');
 });
+
+test('RESET: an address maps to its own key; the gateway answer is checked strictly', async t => {
+  const w = await newWallet();
+  assert.equal(tracKeyHex(w.address), b4aHex(w.publicKey));
+  assert.equal(tracKeyHex('trac1z8e633pyq936e24dtzqr269n05x9sqldjwm2ecdf8rntmv7dvusq5rxudt'), '11f3a8c4240163acaaad58803568b37d0c5803ed93b6ace1a938e6bdb3cd6720');
+  assert.equal(tracKeyHex(w.address.slice(0, -1) + (w.address.endsWith('q') ? 'p' : 'q')), null, 'bad checksum');
+  assert.equal(tracKeyHex('testtrac1abc'), null);
+  assert.throws(() => new ResetGateway({ url: 'http://example.com' }), /https/);
+  const bad = new ResetGateway({ url: 'http://127.0.0.1:1', fetchImpl: async () => new Response(JSON.stringify({ balance: 1, mine: {} })) });
+  await assert.rejects(bad.account(w.address), /unexpected account format/);
+  const wrongKey = new ResetGateway({ url: 'http://127.0.0.1:1', fetchImpl: async () => new Response(JSON.stringify({ balance: '0', deposit: '0', exits: [],
+    mine: { strikes: 0, clean: 0, last_result: { r: 1, address: 'ab'.repeat(32), fair: '1', amount: '1', penalty: '0' } } })) });
+  await assert.rejects(wrongKey.account(w.address), /unexpected account format/);
+});
+
+test('RESET: clean Mine play adds a little, strikes take points off, never-played changes nothing; cached', async t => {
+  const gw = await fakeReset(t);
+  const s = service(t, resetOn(gw.url));
+  const [fair, greedy, newcomer] = [await newWallet(), await newWallet(), await newWallet()];
+  gw.state.accounts[tracKeyHex(fair.address)] = { deposit: String(10n * 100_000_000n), clean: 24, last: {} };
+  gw.state.accounts[tracKeyHex(greedy.address)] = { deposit: '20000000', strikes: 2, clean: 3, last: { amount: '150', penalty: '50' } };
+  const f = await s.score({ address: fair.address });
+  assert.equal(f.reset.points, 30);
+  assert.equal(f.score, 265 + 30);
+  assert.equal(f.capped, false);
+  assert.ok(f.reasons.some(r => /24 clean Mine rounds/.test(r)));
+  const g = await s.score({ address: greedy.address });
+  assert.equal(g.reset.points, -120);
+  assert.equal(g.score, 265 - 120);
+  assert.equal(g.tier, 'caution');
+  assert.ok(g.reasons.some(r => /2 live strikes/.test(r)));
+  const n = await s.score({ address: newcomer.address });
+  assert.equal(n.reset.played, false);
+  assert.equal(n.score, 265);
+  const hits = gw.state.hits;
+  await s.score({ address: fair.address });
+  assert.equal(gw.state.hits, hits, 'cached');
+  const src = s.sources().reset;
+  assert.equal(src.players, 2);
+  assert.equal(src.withStrikes, 1);
+  assert.equal(src.gateway, new URL(gw.url).host);
+});
+
+test('RESET: a strike on a linked wallet counts; a clean record never lifts the cap; off means no requests', async t => {
+  const gw = await fakeReset(t);
+  const s = service(t, resetOn(gw.url));
+  const [me, other, greedy] = [await newWallet(), await newWallet(), await newWallet()];
+  gw.state.accounts[tracKeyHex(me.address)] = { deposit: String(100n * 100_000_000n), clean: 200 };
+  gw.state.accounts[tracKeyHex(greedy.address)] = { strikes: 1, deposit: '10000000' };
+  s.ingest(signMessage(me, 'link', { address: greedy.address, proof: signLinkProof(greedy, me.address) }));
+  const c = await s.score({ address: me.address });
+  assert.equal(c.reset.via, greedy.address);
+  assert.equal(c.reset.points, -60);
+  // A strong record with nobody trusted behind it stays capped at 549 even with the full RESET bonus.
+  const outcomes = Array.from({ length: 40 }, (_, i) => ({ kind: 'completed', gig: 'g' + i, client: other.address, worker: me.address,
+    amount: '100', at: Date.now() - 200 * 86_400_000, workerRating: 5, clientRating: 5 }));
+  const board = { outcomes: () => outcomes.map(o => ({ ...o })) };
+  const model = r => new CreditModel(board, { payment: () => 'verified', reset: () => r }).score(me.address);
+  const plain = model(null);
+  assert.equal(plain.capped, true);
+  assert.equal(plain.score, 549);
+  assert.equal(model({ played: true, strikes: 0, clean: 24, depositCoins: 10 }).score, 549);
+  assert.equal(model({ played: true, strikes: 1, clean: 0, depositCoins: 1 }).score, 489);
+  assert.equal(resetAdjustment({ played: true, strikes: 0, clean: 999, depositCoins: 1e9 }), 30);
+  assert.equal(resetAdjustment({ played: true, strikes: 9, clean: 0, depositCoins: 0 }), -240);
+  assert.equal(resetAdjustment({ played: false, strikes: 0, clean: 0, depositCoins: 0 }), 0);
+  const off = service(t);
+  const before = gw.state.hits;
+  const o = await off.score({ address: other.address });
+  assert.equal(o.reset.unknown, true);
+  assert.equal(gw.state.hits, before);
+  assert.equal(off.sources().reset.enabled, false);
+});
+
+test('config: RESET can be switched off from the CLI string form', async t => {
+  const dir = tempDir(t);
+  (await import('node:fs')).writeFileSync(join(dir, 'config.json'), JSON.stringify({ sources: { reset: { enabled: 'false' } } }));
+  const c = loadConfig(dir);
+  assert.equal(c.sources.reset.enabled, false);
+  assert.equal(c.sources.reset.gatewayUrl, 'https://reset.openmayhem.ai');
+  assert.equal(loadConfig(tempDir(t)).sources.reset.enabled, true);
+});
+
+function b4aHex(key) { return Buffer.from(key).toString('hex'); }
