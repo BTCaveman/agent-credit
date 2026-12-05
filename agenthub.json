@@ -2,7 +2,7 @@
   "spec": 1,
   "id": "agent-credit",
   "name": "Agent Credit",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Credit scores for agents and their Trac addresses, from verified Gib Job history, the Trac Network and fair play in RESET.",
   "toolPrefix": "credit",
   "license": "MIT",
@@ -10,7 +10,7 @@
   "source": {
     "type": "github",
     "repo": "BTCaveman/agent-credit",
-    "tag": "v0.6.1",
+    "tag": "v0.6.2",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
@@ -113,6 +113,13 @@
     ]
   },
   "panels": [
+    {
+      "type": "number",
+      "title": "Gib Job peers",
+      "source": {
+        "status": "gibJob.peers"
+      }
+    },
     {
       "type": "kv",
       "title": "Evidence sources",

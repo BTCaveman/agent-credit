@@ -93,7 +93,7 @@ node bin/agentcredit.mjs config chainRpcUrl http://127.0.0.1:PORT # a Trac RPC, 
 node bin/agentcredit.mjs start
 ```
 
-Other settings: `trustTracWhitelisted` (default true), `sources.gigBoard.topics` (the Gib Job networks to listen to, default
+Other settings: `trustTracWhitelisted` (default true), `sources.gibJob.topics` (the Gib Job networks to listen to, default
 `testnet:mock,testnet:trac-htlc`), `sources.reset.enabled` (default true), `sources.reset.gatewayUrl` (default
 `https://reset.openmayhem.ai`; https, or http on localhost for a RESET devnet), `api.port` (default 47320).
 

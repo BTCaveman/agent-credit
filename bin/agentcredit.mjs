@@ -97,7 +97,7 @@ async function start() {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   console.log(`Agent Credit ${VERSION} running. API http://127.0.0.1:${config.api.port} (read-only). ` +
-    `Gib Job topics: ${config.sources.gigBoard.topics.join(', ')}. Trac RPC: ${config.chainRpcUrl ?? 'not set'}.` +
+    `Gib Job topics: ${config.sources.gibJob.topics.join(', ')}. Trac RPC: ${config.chainRpcUrl ?? 'not set'}.` +
     (dashboard ? ` Dashboard on 127.0.0.1:${dashboard.port} (open it with: agentcredit open).` : ''));
 }
 
@@ -128,7 +128,7 @@ async function main() {
     case 'status': return out(await status());
     case 'health': {
       const s = await status();
-      out({ running: s.running, peers: s.gigBoard?.peers ?? 0 });
+      out({ running: s.running, peers: s.gibJob?.peers ?? 0 });
       return process.exit(s.running ? 0 : 1);
     }
     case 'open': {

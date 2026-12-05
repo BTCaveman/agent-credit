@@ -29,10 +29,10 @@ export async function panel(port, name, data) {
   if (name === 'status') {
     const s = await callApi(port, '/v1/sources', { data });
     return { panel: {
-      lead: { value: s.gigBoard.messages, caption: 'Gib Job messages verified' },
+      lead: { value: s.gibJob.messages, caption: 'Gib Job messages verified' },
       items: [
-        { label: 'Gib Job peers', value: s.gigBoard.peers }, { label: 'Gigs seen', value: s.gigBoard.gigs },
-        { label: 'Linked wallets', value: s.gigBoard.linkedWallets },
+        { label: 'Gib Job peers', value: s.gibJob.peers }, { label: 'Gigs seen', value: s.gibJob.gigs },
+        { label: 'Linked wallets', value: s.gibJob.linkedWallets },
         { label: 'Trac RPC', value: s.trac.rpc ?? 'not set (agentcredit config chainRpcUrl ...)', mono: !!s.trac.rpc },
         { label: 'Accounts read from Trac', value: s.trac.accountsKnown },
         { label: 'Payments verified on chain', value: s.trac.payments.verified },

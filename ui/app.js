@@ -379,9 +379,9 @@ function spread(list) {
 function health(o) {
   const s = o.sources;
   const items = [
-    s.gigBoard.peers > 0 ? ['ok', `Listening to Gib Job, connected to ${s.gigBoard.peers} ${s.gigBoard.peers === 1 ? 'board' : 'boards'}.`]
+    s.gibJob.peers > 0 ? ['ok', `Listening to Gib Job, connected to ${s.gibJob.peers} ${s.gibJob.peers === 1 ? 'board' : 'boards'}.`]
       : ['warn', 'Not connected to any Gib Job right now. It keeps trying.'],
-    ['ok', `${fmt.num(s.gigBoard.messages, 0)} signed messages checked, ${s.gigBoard.gigs} gig${s.gigBoard.gigs === 1 ? '' : 's'} seen.`],
+    ['ok', `${fmt.num(s.gibJob.messages, 0)} signed messages checked, ${s.gibJob.gigs} gig${s.gibJob.gigs === 1 ? '' : 's'} seen.`],
     s.trac.rpc ? (s.trac.accountErrors && !s.trac.accountsKnown ? ['bad', 'Can’t read from your Trac node. Its address may have changed.']
       : ['ok', `Reading the Trac Network through your node (${s.trac.accountsKnown} accounts checked).`])
       : ['warn', 'Not connected to the Trac Network, so payments and verified identities can’t be confirmed.'],

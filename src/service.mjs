@@ -30,7 +30,7 @@ export const DEFAULTS = Object.freeze({
   chainRpcUrl: null,         // Trac Network RPC, e.g. the Trac Testnet Challenge node
   trustTracWhitelisted: true,
   sources: {
-    gigBoard: { enabled: true, topics: ['testnet:mock', 'testnet:trac-htlc'] },
+    gibJob: { enabled: true, topics: ['testnet:mock', 'testnet:trac-htlc'] },
     reset: { enabled: true, gatewayUrl: DEFAULT_GATEWAY }, // RESET Mine records (fair play); read-only
   },
 });
@@ -52,13 +52,14 @@ const readJson = (file, fallback) => {
 };
 
 export function loadConfig(data) {
+  // `sources.gigBoard` is the old name of `sources.gibJob` (before the Gig Board → Gib Job rename): still read.
   const saved = readJson(join(data, 'config.json'), {});
   const config = {
     ...DEFAULTS, ...saved, api: { ...DEFAULTS.api, ...saved.api }, dashboard: { ...DEFAULTS.dashboard, ...saved.dashboard },
-    sources: { gigBoard: { ...DEFAULTS.sources.gigBoard, ...saved.sources?.gigBoard }, reset: { ...DEFAULTS.sources.reset, ...saved.sources?.reset } },
+    sources: { gibJob: { ...DEFAULTS.sources.gibJob, ...saved.sources?.gigBoard, ...saved.sources?.gibJob }, reset: { ...DEFAULTS.sources.reset, ...saved.sources?.reset } },
   };
   // The CLI stores values as strings; accept comma-separated lists.
-  for (const list of [['anchors'], ['sources', 'gigBoard', 'topics']]) {
+  for (const list of [['anchors'], ['sources', 'gibJob', 'topics']]) {
     const holder = list.slice(0, -1).reduce((o, k) => o[k], config);
     const key = list.at(-1);
     if (typeof holder[key] === 'string') holder[key] = holder[key].split(',').map(x => x.trim()).filter(Boolean);
@@ -142,8 +143,8 @@ export class CreditService {
   }
 
   async start() {
-    if (this.useGossip && this.config.sources.gigBoard.enabled) {
-      for (const network of this.config.sources.gigBoard.topics) {
+    if (this.useGossip && this.config.sources.gibJob.enabled) {
+      for (const network of this.config.sources.gibJob.topics) {
         const gossip = new Gossip({ network, bootstrap: this.bootstrap, dataDir: join(this.data, 'intercom', network.replace(/[^A-Za-z0-9_.-]/g, '_')),
           ingest: raw => this.ingest(raw, { remote: true, network }),
           history: () => this.historyFor(network) });
@@ -452,8 +453,8 @@ export class CreditService {
     const settled = Object.values(this.settlements);
     const chain = Object.values(this.chainData);
     return {
-      gigBoard: {
-        enabled: this.config.sources.gigBoard.enabled, topics: this.config.sources.gigBoard.topics,
+      gibJob: {
+        enabled: this.config.sources.gibJob.enabled, topics: this.config.sources.gibJob.topics,
         peers: this.gossips.reduce((n, g) => n + g.peerCount, 0), messages: this.board.messages.size,
         gigs: this.board.gigs.size, linkedWallets: this.board.links.size,
       },

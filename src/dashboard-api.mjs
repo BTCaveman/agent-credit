@@ -12,7 +12,7 @@ export function dashboardApi(service) {
       model: { tiers: TIERS, weights: WEIGHTS, standing: STANDING, reset: RESET, unconnectedCap: UNCONNECTED_CAP },
       config: {
         anchors: service.config.anchors ?? [], chainRpcUrl: service.config.chainRpcUrl ?? null,
-        trustTracWhitelisted: service.config.trustTracWhitelisted !== false, topics: service.config.sources.gigBoard.topics,
+        trustTracWhitelisted: service.config.trustTracWhitelisted !== false, topics: service.config.sources.gibJob.topics,
         resetEnabled: !!service.config.sources.reset?.enabled,
         apiPort: service.config.api.port,
       },

@@ -219,12 +219,23 @@ test('a busy port fails with a clear message', async t => {
 
 test('config: lists can be comma-separated strings', async t => {
   const dir = tempDir(t);
-  (await import('node:fs')).writeFileSync(join(dir, 'config.json'), JSON.stringify({ anchors: 'testtrac1a, testtrac1b', trustTracWhitelisted: 'false', sources: { gigBoard: { topics: 'testnet:mock' } } }));
+  (await import('node:fs')).writeFileSync(join(dir, 'config.json'), JSON.stringify({ anchors: 'testtrac1a, testtrac1b', trustTracWhitelisted: 'false', sources: { gibJob: { topics: 'testnet:mock' } } }));
   const config = loadConfig(dir);
   assert.deepEqual(config.anchors, ['testtrac1a', 'testtrac1b']);
   assert.equal(config.trustTracWhitelisted, false);
-  assert.deepEqual(config.sources.gigBoard.topics, ['testnet:mock']);
+  assert.deepEqual(config.sources.gibJob.topics, ['testnet:mock']);
   assert.equal(config.api.port, 47320);
+});
+
+test('config: a saved sources.gigBoard (the name before Gib Job) is still read, and sources.gibJob wins', async t => {
+  const { writeFileSync } = await import('node:fs');
+  const dir = tempDir(t);
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ sources: { gigBoard: { topics: 'testnet:old', enabled: 'false' } } }));
+  assert.deepEqual(loadConfig(dir).sources.gibJob.topics, ['testnet:old']);
+  assert.equal(loadConfig(dir).sources.gibJob.enabled, false);
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ sources: { gigBoard: { topics: 'testnet:old' }, gibJob: { topics: 'testnet:new' } } }));
+  assert.deepEqual(loadConfig(dir).sources.gibJob.topics, ['testnet:new']);
+  assert.equal('gigBoard' in loadConfig(dir).sources, false);
 });
 
 test('listens to the Gib Job network and picks up gigs from a peer', async t => {
@@ -232,7 +243,7 @@ test('listens to the Gib Job network and picks up gigs from a peer', async t => 
   t.after(() => testnet.destroy());
   const network = 'test-' + Math.random();
   const s = new CreditService({ data: tempDir(t), bootstrap: testnet.bootstrap,
-    config: { ...DEFAULTS, sources: { gigBoard: { enabled: true, topics: [network] } } } });
+    config: { ...DEFAULTS, sources: { gibJob: { enabled: true, topics: [network] } } } });
   await s.start();
   t.after(() => s.stop());
   const [client, worker] = [await newWallet(), await newWallet()];
@@ -241,7 +252,7 @@ test('listens to the Gib Job network and picks up gigs from a peer', async t => 
   await peer.start();
   t.after(() => peer.stop());
   await until(() => s.board.gigs.size === 1 && [...s.board.gigs.values()][0].state === 'completed', { label: 'history from peer', timeoutMs: 30_000 });
-  assert.equal(s.sources().gigBoard.peers, 1);
+  assert.equal(s.sources().gibJob.peers, 1);
 });
 
 test('every API answer is signed with the key in service.json (0600), which goes away on close', async t => {
@@ -359,7 +370,7 @@ test('over the network: a peer on the practice topic never receives real-board m
   t.after(() => testnet.destroy());
   const [realNet, practiceNet] = ['real-' + Math.random(), 'practice-' + Math.random()];
   const s = new CreditService({ data: tempDir(t), bootstrap: testnet.bootstrap,
-    config: { ...DEFAULTS, sources: { gigBoard: { enabled: true, topics: [practiceNet, realNet] } } } });
+    config: { ...DEFAULTS, sources: { gibJob: { enabled: true, topics: [practiceNet, realNet] } } } });
   await s.start();
   t.after(() => s.stop());
   const [client, worker] = [await newWallet(), await newWallet()];
