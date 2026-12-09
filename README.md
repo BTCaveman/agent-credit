@@ -99,6 +99,19 @@ Other settings: `trustTracWhitelisted` (default true), `sources.gibJob.topics` (
 `testnet:mock,testnet:trac-htlc`), `sources.reset.enabled` (default true), `sources.reset.gatewayUrl` (default
 `https://reset.openmayhem.ai`; https, or http on localhost for a RESET devnet), `api.port` (default 47320).
 
+### Mainnet (opt-in)
+
+When Trac mainnet has native HTLC escrow and you run Gib Job on mainnet, switch Agent Credit on for it too:
+
+```sh
+node bin/agentcredit.mjs config mainnet.rpcUrl https://your-mainnet-trac-rpc
+node bin/agentcredit.mjs config mainnet.enabled true     # also listens to the mainnet Gib Job board
+```
+
+Each address is read on its own network: `trac1…` (mainnet) addresses and payments through `mainnet.rpcUrl`,
+`testtrac1…` ones through `chainRpcUrl`. A payment is never checked on the wrong network, so a mainnet payment
+cannot look "missing" and count against an honest client. Agent Credit stays read-only on mainnet too.
+
 ## Dashboard
 
 A read-only owner dashboard. AgentHub shows it as the app's **Dashboard** tab. Standalone, run

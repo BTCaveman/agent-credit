@@ -22,12 +22,17 @@ const CHAIN_TTL_MS = 6 * HOUR;
 const CHAIN_ERROR_TTL_MS = 30 * 60_000;
 const RESET_TTL_MS = HOUR; // a Mine round is six Bitcoin blocks, about an hour
 const VERIFIABLE_RAIL = 'trac-htlc'; // practice (mock) payments live in a local file and cannot be checked from outside
+export const MAINNET_TOPIC = 'mainnet:trac-htlc';
+const prefixOf = address => /^([a-z]{1,16})1/.exec(address ?? '')?.[1] ?? null;
 
 export const DEFAULTS = Object.freeze({
   api: { port: 47320 },
   dashboard: { port: 47321 }, // owner dashboard on 127.0.0.1 (0 picks a free port)
   anchors: [],               // addresses you trust (put your own Gib Job address here)
-  chainRpcUrl: null,         // Trac Network RPC, e.g. the Trac Testnet Challenge node
+  chainRpcUrl: null,         // testnet Trac Network RPC, e.g. the Trac Testnet Challenge node
+  // Mainnet (opt-in): enabled also listens to the mainnet Gib Job board, and rpcUrl reads mainnet (trac1…) accounts and
+  // payments. Each address is read on its own network's RPC, so a payment is never checked on the wrong network.
+  mainnet: { enabled: false, rpcUrl: null },
   trustTracWhitelisted: true,
   sources: {
     gibJob: { enabled: true, topics: ['testnet:mock', 'testnet:trac-htlc'] },
@@ -65,6 +70,11 @@ export function loadConfig(data) {
     if (typeof holder[key] === 'string') holder[key] = holder[key].split(',').map(x => x.trim()).filter(Boolean);
   }
   if (typeof config.trustTracWhitelisted === 'string') config.trustTracWhitelisted = config.trustTracWhitelisted !== 'false';
+  config.mainnet = { ...DEFAULTS.mainnet, ...saved.mainnet };
+  if (typeof config.mainnet.enabled === 'string') config.mainnet.enabled = config.mainnet.enabled === 'true';
+  if (config.mainnet.enabled && !config.sources.gibJob.topics.includes(MAINNET_TOPIC)) {
+    config.sources.gibJob.topics = [...config.sources.gibJob.topics, MAINNET_TOPIC];
+  }
   for (const source of Object.values(config.sources)) if (typeof source.enabled === 'string') source.enabled = source.enabled !== 'false';
   return config;
 }
@@ -207,9 +217,15 @@ export class CreditService {
     return true;
   }
 
-  #chain() {
-    if (!this.config.chainRpcUrl) return null;
-    return new Chain({ url: this.config.chainRpcUrl, ...(this.fetchImpl && { fetchImpl: this.fetchImpl }) });
+  /** The RPC URL for an address's network: mainnet.rpcUrl for trac1… addresses, chainRpcUrl for testnet ones. */
+  rpcUrlFor(address) {
+    return prefixOf(address) === 'trac' ? this.config.mainnet?.rpcUrl ?? null : this.config.chainRpcUrl ?? null;
+  }
+
+  #chain(address) {
+    const url = this.rpcUrlFor(address);
+    if (!url) return null;
+    return new Chain({ url, ...(this.fetchImpl && { fetchImpl: this.fetchImpl }) });
   }
 
   boardAddresses() {
@@ -224,11 +240,16 @@ export class CreditService {
 
   /** Read Trac account standing for addresses (cached 6 hours; failures retried after 30 minutes). */
   async refreshChain({ addresses = [], limit = 20 } = {}) {
-    const chain = this.#chain();
-    if (!chain) throw new Error('No Trac RPC set. Run: agentcredit config chainRpcUrl http://127.0.0.1:PORT');
     let fetched = 0;
+    let unset = null; // a network with no RPC set, when an address of it was asked for
     for (const address of [...new Set(addresses)].filter(isAddress)) {
       if (fetched >= limit) break;
+      const chain = this.#chain(address);
+      if (!chain) {
+        unset = prefixOf(address) === 'trac' ? 'No mainnet Trac RPC set. Run: agentcredit config mainnet.rpcUrl <url>'
+          : 'No Trac RPC set. Run: agentcredit config chainRpcUrl http://127.0.0.1:PORT';
+        continue;
+      }
       const known = this.chainData[address];
       if (known && Date.now() - known.checkedAt < (known.error ? CHAIN_ERROR_TTL_MS : CHAIN_TTL_MS)) continue;
       fetched++;
@@ -238,6 +259,7 @@ export class CreditService {
       this.version++;
     }
     if (fetched) writeJsonPrivate(this.chainFile, this.chainData);
+    if (!fetched && unset) throw new Error(unset);
     return { fetched };
   }
 
@@ -291,12 +313,14 @@ export class CreditService {
     this.verifying = true;
     let checked = 0;
     let changed = false;
-    const rpc = this.config.chainRpcUrl ? rpcHost(this.config.chainRpcUrl) : null;
     try {
-      const chain = this.#chain();
       for (const g of this.board.gigs.values()) {
         if (checked >= limit) break;
         if (g.state !== 'completed') continue;
+        // Read the payment on the client's own network (the escrow is locked from the client's address).
+        const url = this.rpcUrlFor(g.client);
+        const rpc = url ? rpcHost(url) : null;
+        const chain = this.#chain(g.client);
         const previous = this.settlements[g.id];
         // Reuse a cached result only when it was for this gig's current lock and the same RPC it was read from;
         // a changed lock or RPC must be re-checked.
@@ -462,6 +486,7 @@ export class CreditService {
       },
       trac: {
         rpc: this.config.chainRpcUrl ? rpcHost(this.config.chainRpcUrl) : null, // host only; never the full URL
+        mainnet: { enabled: !!this.config.mainnet?.enabled, rpc: this.config.mainnet?.rpcUrl ? rpcHost(this.config.mainnet.rpcUrl) : null },
         accountsKnown: chain.filter(a => !a.error).length, accountErrors: chain.filter(a => a.error).length,
         lastError: chain.filter(a => a.error).sort((a, b) => b.checkedAt - a.checkedAt)[0]?.error ?? null,
         payments: {

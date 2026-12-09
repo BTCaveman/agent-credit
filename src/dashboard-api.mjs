@@ -14,6 +14,7 @@ export function dashboardApi(service) {
         anchors: service.config.anchors ?? [], chainRpcUrl: service.config.chainRpcUrl ?? null,
         trustTracWhitelisted: service.config.trustTracWhitelisted !== false, topics: service.config.sources.gibJob.topics,
         resetEnabled: !!service.config.sources.reset?.enabled,
+        mainnet: { enabled: !!service.config.mainnet?.enabled, rpc: service.sources().trac.mainnet.rpc },
         apiPort: service.config.api.port,
       },
       startedAt: service.startedAt,

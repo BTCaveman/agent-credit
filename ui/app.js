@@ -387,13 +387,15 @@ function health(o) {
     s.trac.rpc ? (s.trac.accountErrors && !s.trac.accountsKnown ? ['bad', 'Can’t read from your Trac node. Its address may have changed.']
       : ['ok', `Reading the Trac Network through your node (${s.trac.accountsKnown} accounts checked).`])
       : ['warn', 'Not connected to the Trac Network, so payments and verified identities can’t be confirmed.'],
+    s.trac.mainnet?.enabled ? (s.trac.mainnet.rpc ? ['ok', `Mainnet is on: reading mainnet payments through ${s.trac.mainnet.rpc}.`]
+      : ['warn', 'Mainnet is on, but no mainnet Trac node is set, so mainnet payments can’t be confirmed yet.']) : null,
     !s.reset?.enabled ? ['warn', 'RESET is switched off, so fair play in its Mine isn’t counted.']
       : s.reset.accountErrors && !s.reset.accountsKnown ? ['bad', 'Can’t reach the RESET gateway right now. It keeps trying.']
       : ['ok', `Reading RESET’s Mine through ${s.reset.gateway} (${s.reset.players} player${s.reset.players === 1 ? '' : 's'} seen).`],
     o.config.anchors.length ? ['ok', `Seen from ${o.config.anchors.length === 1 ? 'your address' : `your ${o.config.anchors.length} trusted addresses`}.`]
       : ['warn', 'You haven’t told Agent Credit who you are, so trust isn’t personal yet.'],
   ];
-  return h('ul', { class: 'health' }, items.map(([tone, text]) => h('li', { class: tone }, h('i', { 'aria-hidden': 'true' }), h('span', { text }))),
+  return h('ul', { class: 'health' }, items.filter(Boolean).map(([tone, text]) => h('li', { class: tone }, h('i', { 'aria-hidden': 'true' }), h('span', { text }))),
     h('li', { class: 'more' }, h('a', { href: '#/how', text: 'How it works →' })));
 }
 

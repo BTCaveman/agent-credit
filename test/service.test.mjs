@@ -10,7 +10,8 @@ import { serveApi } from '../src/api.mjs';
 import { Gossip } from '../src/p2p.mjs';
 import { signMessage, signLinkProof } from '../src/vendor/protocol.mjs';
 import { hashOf, units } from '../src/vendor/board.mjs';
-import { FEE_RECIPIENTS, feeUnits } from '../src/vendor/fee.mjs';
+import { FEE_RECIPIENTS, feeUnits, feeRecipientFor } from '../src/vendor/fee.mjs';
+import { WalletProvider } from 'trac-wallet';
 import { newWallet, tempDir, until } from './helpers.mjs';
 import { tracKeyHex, ResetGateway } from '../src/reset.mjs';
 import { resetAdjustment, CreditModel } from '../src/credit.mjs';
@@ -30,7 +31,7 @@ function gigHistory(client, worker, { price = '2', rail = 'trac-htlc', until: st
   const out = [gig, bid, award];
   const escrow = { lockId, status: 'CLAIMED', lockerAddress: client.address, claimRecipientAddress: worker.address,
     amount: String(BigInt(price) * TNK), hashLock: hashOf(preimage), refundEpoch: '999999', metadata: gig.id,
-    additionalFeeAmount: feeUnits(units(price)).toString(), additionalFeeRecipientAddress: FEE_RECIPIENTS.testtrac };
+    additionalFeeAmount: feeUnits(units(price)).toString(), additionalFeeRecipientAddress: feeRecipientFor(client.address) };
   if (stop === 'awarded') return { messages: out, gig: gig.id, escrow };
   out.push(signMessage(worker, 'deliver', { gig: gig.id, summary: 'done' }, next()));
   if (stop === 'delivered') return { messages: out, gig: gig.id, escrow };
@@ -480,3 +481,18 @@ test('config: RESET can be switched off from the CLI string form', async t => {
 });
 
 function b4aHex(key) { return Buffer.from(key).toString('hex'); }
+
+test('mainnet: a mainnet payment is verified on the mainnet RPC, never on the testnet one', async t => {
+  const [testRpc, mainRpc] = [await fakeTrac(t), await fakeTrac(t)];
+  const onMainnet = async w => new WalletProvider({ addressPrefix: 'trac' }).fromSecretKey(Buffer.from(w.secretKey).toString('hex'));
+  const [client, worker] = [await onMainnet(await newWallet()), await onMainnet(await newWallet())];
+  const s = service(t, { chainRpcUrl: testRpc.url, mainnet: { enabled: true, rpcUrl: mainRpc.url } });
+  const h = gigHistory(client, worker);
+  for (const m of h.messages) s.ingest(m);
+  mainRpc.state.escrows[h.escrow.lockId] = h.escrow; // the escrow exists on mainnet only
+  testRpc.state.hits = 0;
+  await s.verifySettlements();
+  assert.equal(s.settlements[h.gig].status, 'verified');
+  assert.equal(s.settlements[h.gig].rpc, new URL(mainRpc.url).host);
+  assert.equal(testRpc.state.hits, 0, 'the testnet RPC was never asked about a mainnet payment');
+});

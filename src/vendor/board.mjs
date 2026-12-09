@@ -1,4 +1,4 @@
-// Vendored from gib-job 0.9.0 (same author). Keep in sync: Agent Credit verifies Gib Job messages itself.
+// Vendored from gib-job 0.10.0 (same author). Keep in sync: Agent Credit verifies Gib Job messages itself.
 // Board state: derived deterministically by replaying every verified message of a gig.
 // Messages may arrive in any order over gossip; a gig's state is recomputed whenever
 // one of its messages arrives, so a bid seen before its gig simply waits.

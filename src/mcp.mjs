@@ -34,6 +34,8 @@ export async function panel(port, name, data) {
         { label: 'Gib Job peers', value: s.gibJob.peers }, { label: 'Gigs seen', value: s.gibJob.gigs },
         { label: 'Linked wallets', value: s.gibJob.linkedWallets },
         { label: 'Trac RPC', value: s.trac.rpc ?? 'not set (agentcredit config chainRpcUrl ...)', mono: !!s.trac.rpc },
+        { label: 'Mainnet', value: !s.trac.mainnet?.enabled ? 'off (opt-in: agentcredit config mainnet.enabled true)'
+          : s.trac.mainnet.rpc ?? 'on, but no RPC (agentcredit config mainnet.rpcUrl ...)', mono: !!(s.trac.mainnet?.enabled && s.trac.mainnet.rpc) },
         { label: 'Accounts read from Trac', value: s.trac.accountsKnown },
         { label: 'Payments verified on chain', value: s.trac.payments.verified },
         { label: 'RESET gateway', value: s.reset?.gateway ?? 'off (agentcredit config sources.reset.enabled true)', mono: !!s.reset?.gateway },

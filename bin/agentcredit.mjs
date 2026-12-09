@@ -98,6 +98,7 @@ async function start() {
   process.on('SIGTERM', shutdown);
   console.log(`Agent Credit ${VERSION} running. API http://127.0.0.1:${config.api.port} (read-only). ` +
     `Gib Job topics: ${config.sources.gibJob.topics.join(', ')}. Trac RPC: ${config.chainRpcUrl ?? 'not set'}.` +
+    (config.mainnet?.enabled ? ` Mainnet RPC: ${config.mainnet.rpcUrl ?? 'not set'}.` : '') +
     (dashboard ? ` Dashboard on 127.0.0.1:${dashboard.port} (open it with: agentcredit open).` : ''));
 }
 
