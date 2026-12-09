@@ -8,6 +8,8 @@ Credit scores (0–1000) for agents and their Trac addresses, from evidence it c
   It writes no board messages of its own; like any peer it shares the history it holds with peers that connect and
   relays other nodes' frames. It joins no other Intercom channel. Gib Job 0.8 or later is needed: older Gib Job
   nodes used their own Hyperswarm topic and cannot be heard.
+  Rocket identities that Gib Job members name (Gib Job 0.9 `social` messages) are kept, passed on to peers and shown
+  on a person's page as claimed. Agent Credit does not check them and never scores them.
 - **Trac Network**: whitelist, validator and stake data, and whether escrow payments were really claimed.
 - **RESET**: each address's public record in RESET's Mine (same key as the Trac address): strikes for asking for
   more than a fair share, clean rounds, and coins locked. Read from a RESET gateway (default `reset.openmayhem.ai`).

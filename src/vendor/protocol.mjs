@@ -1,4 +1,4 @@
-// Vendored from gib-job 0.8.0 (same author). Keep in sync: Agent Credit verifies Gib Job messages itself.
+// Vendored from gib-job 0.9.0 (same author). Keep in sync: Agent Credit verifies Gib Job messages itself.
 // Gib Job wire protocol: signed, content-addressed messages.
 // Every message is signed by the author's Trac wallet (ed25519). The author's Trac
 // address is their identity on the board, so reputation follows the address that gets paid.
@@ -11,7 +11,10 @@ const tracAddress = fromMsb('trac-crypto-api').address;
 export const PROTOCOL = 'gig-board/v1';
 export const MAX_MESSAGE_BYTES = 8 * 1024;
 export const TYPES = ['gig', 'interest', 'bid', 'withdraw', 'award', 'deliver', 'accept', 'reject', 'review', 'link',
-  'seal', 'dispute', 'answer', 'ruling'];
+  'seal', 'dispute', 'answer', 'ruling', 'social'];
+// Social (v0.9): "my Rocket identity is body.rocket". One side of a two-sided claim: it counts as confirmed only where
+// a node sees that Rocket profile link back to this address (its profile links include the Gib Job page for it).
+// Display only: it never changes a credit score. Nodes before 0.9 ignore it.
 // Disputes (v0.7): a client may name an arbiter when hiring and seal the escrow's release secret to the arbiter's key.
 // The arbiter's node confirms the seal opens (seal). After a rejection, or when the client stays silent past the
 // deadline, the worker can open a dispute; the client can answer; the arbiter rules. A ruling for the worker reveals
@@ -206,6 +209,13 @@ const BODY = {
       if (b.revoke !== true) throw new Error('revoke must be true when present.');
       if (b.proof !== undefined) throw new Error('A revoke carries no proof.');
     } else if (typeof b.proof !== 'string' || !/^[a-f0-9]{128}$/.test(b.proof)) throw new Error('proof must be a 128-hex signature.');
+  },
+  social(b) {
+    only(b, ['rocket', 'revoke']);
+    if (b.revoke !== undefined) {
+      if (b.revoke !== true) throw new Error('revoke must be true when present.');
+      if (b.rocket !== undefined) throw new Error('A revoke names no identity.');
+    } else hex64(b.rocket, 'rocket');
   },
   review(b) {
     only(b, ['gig', 'rating', 'text']);

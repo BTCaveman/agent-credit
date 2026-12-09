@@ -232,6 +232,8 @@ function personPage(page, address) {
       section('RESET', resetText(s.reset), { sub: 'Their public record in RESET’s Mine, where each round’s claimers share a payout. Asking for more than a fair share earns a strike.' }),
       s.linkedWallets?.length ? section('Linked wallets', h('div', { class: 'stack' }, s.linkedWallets.map(a => person(a))),
         { sub: 'Wallets they proved they own. Their Trac standing counts here too.' }) : null,
+      s.rocket ? section('Rocket', h('p', {}, 'Names this Rocket identity: ', h('code', {}, s.rocket.key)),
+        { sub: 'Claimed by them; not checked here and never scored. Gib Job (gig_social) shows whether that Rocket profile links back.' }) : null,
       section('Gig history', act.length ? table({
         id: 'person-gigs', rows: act, rowKey: r => r.id, empty: 'No gigs yet.',
         columns: [

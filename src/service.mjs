@@ -426,6 +426,8 @@ export class CreditService {
     return {
       ...this.model(viewer ?? undefined, now).score(address), viewer: viewer ?? null,
       linkedWallets: this.board.linksOf(address), ...(chainError && { chainError }),
+      // Display only, never scored. Agent Credit does not check the Rocket profile; Gib Job's gig_social does.
+      rocket: this.board.rocketOf(address) ? { key: this.board.rocketOf(address), state: 'claimed' } : null,
       source: 'agent-credit',
       note: 'Seen from the viewer and the configured anchors: trust flows along completed, verified gigs and from ' +
         'Trac-whitelisted identities; RESET Mine strikes and clean rounds adjust it a little. A guide for deciding, not a guarantee.',
@@ -456,7 +458,7 @@ export class CreditService {
       gibJob: {
         enabled: this.config.sources.gibJob.enabled, topics: this.config.sources.gibJob.topics,
         peers: this.gossips.reduce((n, g) => n + g.peerCount, 0), messages: this.board.messages.size,
-        gigs: this.board.gigs.size, linkedWallets: this.board.links.size,
+        gigs: this.board.gigs.size, linkedWallets: this.board.links.size, rocketClaims: this.board.socials.size,
       },
       trac: {
         rpc: this.config.chainRpcUrl ? rpcHost(this.config.chainRpcUrl) : null, // host only; never the full URL
