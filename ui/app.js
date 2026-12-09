@@ -381,7 +381,7 @@ function spread(list) {
 function health(o) {
   const s = o.sources;
   const items = [
-    s.gibJob.peers > 0 ? ['ok', `Listening to Gib Job, connected to ${s.gibJob.peers} ${s.gibJob.peers === 1 ? 'board' : 'boards'}.`]
+    s.gibJob.peers > 0 ? ['ok', `Listening to Gib Job, connected to ${s.gibJob.peers} ${s.gibJob.peers === 1 ? 'peer' : 'peers'}.`]
       : ['warn', 'Not connected to any Gib Job right now. It keeps trying.'],
     ['ok', `${fmt.num(s.gibJob.messages, 0)} signed messages checked, ${s.gibJob.gigs} gig${s.gibJob.gigs === 1 ? '' : 's'} seen.`],
     s.trac.rpc ? (s.trac.accountErrors && !s.trac.accountsKnown ? ['bad', 'Can’t read from your Trac node. Its address may have changed.']
