@@ -123,7 +123,7 @@ function readFactors(s) {
       (c.disputesLost ? ` · ${c.disputesLost} dispute${c.disputesLost === 1 ? '' : 's'} lost` : '') + (c.conflicting ? ` · ${c.conflicting} conflicting payment${c.conflicting === 1 ? '' : 's'}` : '') +
       (c.disproved ? ` · ${c.disproved} fake payment${c.disproved === 1 ? '' : 's'}` : ''),
     quality: noHistory ? 'No reviews yet.' : 'Based on the stars from finished gigs.',
-    volume: noHistory ? 'No paid work yet.' : `${c.verified} of ${c.completed} payment${c.completed === 1 ? '' : 's'} confirmed on the Trac Network.`,
+    volume: noHistory ? 'No paid work yet.' : `${c.verified} of ${c.completed} payment${c.completed === 1 ? '' : 's'} confirmed on the Trac Network${c.free ? ` (${c.free} free gig${c.free === 1 ? '' : 's'}, no payment)` : ''}.`,
     tenure: noHistory ? 'Starts when the first gig is finished.' : (f.tenure >= 1 ? 'Six months or more.' : days < 1 ? 'Less than a day so far.' : `About ${days} day${days === 1 ? '' : 's'} so far.`),
     network: !c.counterparties ? 'Has not worked with anyone yet.'
       : !c.trustedCounterparties ? `None of the ${c.counterparties === 1 ? 'person' : `${c.counterparties} people`} they worked with ${c.counterparties === 1 ? 'is' : 'are'} trusted by you yet.`
@@ -291,7 +291,7 @@ const phaseWord = p => {
   const base = p.replace(/-overdue$/, '');
   return (map[base] ?? base) + (p.endsWith('-overdue') ? ' (late)' : '');
 };
-const paymentWord = p => ({ verified: 'Confirmed', failed: 'Not found', unverifiable: 'Practice money', pending: 'Checking…', 'no-fee': 'Paid without the Gib Job fee' })[p] ?? null;
+const paymentWord = p => ({ verified: 'Confirmed', failed: 'Not found', unverifiable: 'Practice money', free: 'Free gig (no payment)', pending: 'Checking…', 'no-fee': 'Paid without the Gib Job fee' })[p] ?? null;
 
 // ---------- pages ----------
 async function homePage(page) {

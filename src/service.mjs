@@ -325,10 +325,11 @@ export class CreditService {
         // Reuse a cached result only when it was for this gig's current lock and the same RPC it was read from;
         // a changed lock or RPC must be re-checked.
         if (previous && previous.lockId === g.award.lockId && previous.rpc === rpc &&
-          (SETTLEMENT_FINAL.has(previous.status) || previous.status === 'unverifiable' ||
+          (SETTLEMENT_FINAL.has(previous.status) || previous.status === 'unverifiable' || previous.status === 'free' ||
           Date.now() - previous.checkedAt < SETTLEMENT_RECHECK_MS)) continue;
         let record;
-        if (g.award.rail !== VERIFIABLE_RAIL) record = { status: 'unverifiable', reason: `Paid on the "${g.award.rail}" rail, which cannot be checked on the Trac Network.` };
+        if (g.award.free) record = { status: 'free', reason: 'A free gig: no payment to check.' };
+        else if (g.award.rail !== VERIFIABLE_RAIL) record = { status: 'unverifiable', reason: `Paid on the "${g.award.rail}" rail, which cannot be checked on the Trac Network.` };
         else if (!chain) continue;
         else {
           checked++;
@@ -429,7 +430,7 @@ export class CreditService {
     return this.board.list({ involving: address, limit: Math.min(500, Math.max(1, Number(limit) || 100)) }).map(g => ({
       id: g.id, title: g.title, phase: g.phase, client: g.client, worker: g.award?.worker ?? null,
       role: g.client === address ? 'client' : g.award?.worker === address ? 'worker' : g.award?.arbiter === address ? 'arbiter' : 'bidder',
-      amountTnk: g.award?.amount ?? null, budgetTnk: g.budget, postedAt: g.postedAt, deliverBy: g.dueBy ?? g.deliverBy,
+      amountTnk: g.award?.amount ?? null, budgetTnk: g.budget, ...(g.free && { free: true }), postedAt: g.postedAt, deliverBy: g.dueBy ?? g.deliverBy,
       arbiter: g.award?.arbiter ?? null, ruling: g.ruling?.decision ?? null,
       payment: this.settlements[g.id]?.status ?? null,
       ratings: (g.reviews ?? []).map(r => ({ author: r.author, rating: r.rating, text: r.text ?? null })),
