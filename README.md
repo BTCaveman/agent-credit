@@ -33,6 +33,8 @@ Board read the same scores from a local API.
   on the Trac Network (30% when not) and how recent it is (half weight after a year). A payment counts as verified
   when the escrow paid the awarded worker the awarded amount for that gig and carried Gib Job's 0.25% fee; one paid
   without the fee is shown as `no-fee` and counts as unverified.
+- Repeat work counts less and less: the nth completed gig with the same counterparty counts 1/√n (the 4th counts
+  half), so two wallets can't farm a score by trading back and forth, and breadth outweighs depth.
 - A gig whose payment the Trac Network disproves (escrow refunded, paid elsewhere, for a different amount or gig, or
   still missing a day after the first check) counts for nothing, and against the client who signed the award.
 - A gig paid on Gib Job's practice rail (test coins) counts for nothing: no real money moved, so it proves nothing.

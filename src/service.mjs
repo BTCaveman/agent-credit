@@ -157,7 +157,7 @@ export class CreditService {
       for (const network of this.config.sources.gibJob.topics) {
         const gossip = new Gossip({ network, bootstrap: this.bootstrap, dataDir: join(this.data, 'intercom', network.replace(/[^A-Za-z0-9_.-]/g, '_')),
           ingest: raw => this.ingest(raw, { remote: true, network }),
-          history: () => this.historyFor(network) });
+          history: limit => this.historyFor(network, limit) });
         await gossip.start();
         this.gossips.push(gossip);
       }
@@ -204,8 +204,8 @@ export class CreditService {
   }
 
   /** Messages to send a peer that joins `network`: only those that arrived on that topic, oldest first. */
-  historyFor(network) {
-    return this.board.recent().filter(m => this.topics.get(m.id)?.has(network));
+  historyFor(network, limit) {
+    return this.board.recent(limit, m => this.topics.get(m.id)?.has(network));
   }
 
   // Record that message `id` arrived on `network`. True when that is new.
