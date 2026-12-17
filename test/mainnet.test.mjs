@@ -7,8 +7,8 @@ import { CreditService, loadConfig, MAINNET_TOPIC } from '../src/service.mjs';
 import { feeRecipientFor, FEE_RECIPIENTS } from '../src/vendor/fee.mjs';
 import { tempDir } from './helpers.mjs';
 
-const TESTNET = 'testtrac12807lj04yzqk8sj9p93nheu0me4w4j9g34nzvu9k846kjguunh4qxahenx';
-const MAINNET = 'trac12807lj04yzqk8sj9p93nheu0me4w4j9g34nzvu9k846kjguunh4qeaeymn';
+const TESTNET = 'testtrac16qdfd6327q8w2p38qk48nv5ksumpx47e2mqa72u8hm4lvsjau0gsthyfnt';
+const MAINNET = 'trac16qdfd6327q8w2p38qk48nv5ksumpx47e2mqa72u8hm4lvsjau0gs5h25m7';
 
 test('config: mainnet is off by default; switched on it adds the mainnet board and its own RPC', t => {
   const dir = tempDir(t);
@@ -48,4 +48,13 @@ test('fee: Agent Credit expects the mainnet fee recipient for mainnet clients', 
   assert.equal(feeRecipientFor(MAINNET), FEE_RECIPIENTS.trac);
   assert.equal(FEE_RECIPIENTS.trac, MAINNET);
   assert.equal(feeRecipientFor(TESTNET), TESTNET);
+});
+
+test('fee: escrows paying the earlier fee key (clients before 0.13.2) are still accepted', async () => {
+  const { feeProblems, feeUnits, LEGACY_FEE_RECIPIENTS } = await import('../src/vendor/fee.mjs');
+  const price = 4n * 10n ** 18n;
+  const fee = String(feeUnits(price));
+  assert.deepEqual(feeProblems({ additionalFeeAmount: fee, additionalFeeRecipientAddress: LEGACY_FEE_RECIPIENTS.trac }, price, MAINNET), []);
+  assert.deepEqual(feeProblems({ additionalFeeAmount: fee, additionalFeeRecipientAddress: MAINNET }, price, MAINNET), []);
+  assert.equal(feeProblems({ additionalFeeAmount: fee, additionalFeeRecipientAddress: 'trac1someoneelse' }, price, MAINNET).length, 1);
 });
