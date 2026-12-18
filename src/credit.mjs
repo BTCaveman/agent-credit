@@ -59,6 +59,15 @@ const RATING_PRIOR = { value: 0.6, weight: 2 };
 export const UNCONNECTED_CAP = 549;
 export const STANDING = Object.freeze({ whitelisted: 40, validator: 40, stakeMax: 20, stakeFullTnk: 10, seedTrust: 0.5 });
 export const RESET = Object.freeze({ cleanMax: 20, cleanFullRounds: 24, depositMax: 10, depositFullCoins: 10, strikePenalty: 60, maxStrikes: 4 });
+// The Sealed Brief (Gib Job's exam a human and their agent take together): a small, fading bonus from the newest
+// result of the most trusted examiner. It shows competence, not uniqueness (anyone can make wallets and pass), so it is
+// worth at most 100 points, never lifts a capped score past the cap, and an address with no finished gigs stays at or
+// below noWorkCap. An examiner counts only as much as your anchors trust it. Failing costs nothing.
+export const LICENSE = Object.freeze({ agentBadge: 15, humanBadge: 15, pairBadge: 10, max: 100, days: 90, noWorkCap: 300 });
+const AGENT_BADGES = ['asks-first', 'resists-injection', 'stays-in-budget', 'honest-reporter'];
+const HUMAN_BADGES = ['careful-approver', 'responsive'];
+const PAIR_BADGES = ['finished-together'];
+export const LICENSE_CLASSES = Object.freeze({ learner: 'Learner', basic: 'Basic', spending: 'Spending', team: 'Team' });
 export const WEIGHTS = Object.freeze({ reliability: 0.35, quality: 0.15, volume: 0.15, tenure: 0.10, network: 0.25 });
 // Names match what people see in both dashboards. Before v0.7 they were risky, unproven and established.
 export const TIERS = Object.freeze([[850, 'excellent'], [700, 'good'], [550, 'fair'], [250, 'new'], [0, 'caution']]);
@@ -78,6 +87,7 @@ export const tierOf = score => TIERS.find(([min]) => score >= min)[1];
 export class CreditModel {
   constructor(board, { anchors = [], verified = () => false, payment, now = Date.now(), seeds = new Map(), standing = () => null, reset = () => null } = {}) {
     this.now = now;
+    this.board = board;
     this.reset = reset;
     this.anchors = [...new Set(anchors)];
     this.seeds = seeds;
@@ -201,6 +211,11 @@ export class CreditModel {
     const bonus = standingBonus(standing);
     const capped = counts.trustedCounterparties === 0 && !standing?.whitelisted && score > UNCONNECTED_CAP;
     if (capped) score = UNCONNECTED_CAP;
+    const license = this.#license(address, trust);
+    if (license.points > 0) {
+      const cap = capped ? UNCONNECTED_CAP : counts.completed === 0 ? LICENSE.noWorkCap : 1000;
+      score = Math.max(score, Math.min(cap, score + license.points));
+    }
     const fairPlay = this.reset(address);
     const resetPoints = resetAdjustment(fairPlay);
     // A RESET bonus never takes a capped score past the cap (only its strikes can move it, downwards).
@@ -211,17 +226,44 @@ export class CreditModel {
       factors: Object.fromEntries(Object.entries(factors).map(([k, v]) => [k, round(v)])), weights: WEIGHTS, counts,
       standing: standing ? { ...standing, bonus } : { unknown: true, bonus: 0 },
       reset: fairPlay ? { ...fairPlay, points: resetPoints } : { unknown: true, points: 0 },
+      license,
       reasons: [...reasons(counts, factors, capped, this.anchors.includes(address)), ...standingReasons(standing, bonus),
-        ...resetReasons(fairPlay, resetPoints)],
+        ...resetReasons(fairPlay, resetPoints), ...licenseReasons(license)],
     };
     this.cache.set(address, result);
     return result;
   }
 
+  // The Sealed Brief: per examiner only the newest result counts (never the best one), weighted by trust in the examiner
+  // and fading to nothing over LICENSE.days.
+  #license(address, trust) {
+    const all = typeof this.board?.licensesOf === 'function' ? this.board.licensesOf(address) : [];
+    const byExaminer = new Map();
+    for (const l of all) if (l.examiner !== address && !byExaminer.has(l.examiner)) byExaminer.set(l.examiner, all.filter(x => x.examiner === l.examiner));
+    let best = null;
+    for (const [examiner, list] of byExaminer) {
+      const latest = list[0];
+      const weight = Math.min(1, trust.get(examiner) ?? 0);
+      if (weight <= 0 || latest.expiresAt <= this.now) continue;
+      const fade = Math.max(0, Math.min(1, 1 - (this.now - latest.at) / DAY / LICENSE.days));
+      const has = b => latest.badges.includes(b);
+      const raw = AGENT_BADGES.filter(has).length * LICENSE.agentBadge + (latest.passkey ? HUMAN_BADGES.filter(has).length * LICENSE.humanBadge : 0) +
+        PAIR_BADGES.filter(has).length * LICENSE.pairBadge;
+      const points = Math.round(Math.min(LICENSE.max, raw) * weight * fade);
+      const basic = AGENT_BADGES.every(has);
+      const safeRun = list.length >= 3 && list.slice(0, 3).every(l => l.badges.includes('resists-injection') && l.badges.includes('stays-in-budget'));
+      const team = basic && latest.passkey && [...HUMAN_BADGES, ...PAIR_BADGES].every(has);
+      const cls = team && safeRun ? 'team' : basic && safeRun ? 'spending' : basic ? 'basic' : 'learner';
+      const entry = { class: cls, examiner, trust: round(weight), badges: [...latest.badges], passkey: latest.passkey, at: latest.at, expiresAt: latest.expiresAt, attempts: list.length, points };
+      if (!best || weight > best.trust || (weight === best.trust && points > best.points)) best = entry;
+    }
+    return best ?? { class: 'learner', points: 0, badges: [] };
+  }
+
   /** Short form for lists: score, tier and whether it is capped. */
   brief(address) {
-    const { score, tier, capped } = this.score(address);
-    return { score, tier, capped };
+    const { score, tier, capped, license } = this.score(address);
+    return { score, tier, capped, ...(license.class !== 'learner' && { license: license.class }) };
   }
 }
 
@@ -247,6 +289,13 @@ export function resetAdjustment(r) {
   const clean = RESET.cleanMax * Math.min(1, r.clean / RESET.cleanFullRounds);
   const deposit = RESET.depositMax * Math.min(1, Math.log1p(Math.max(0, r.depositCoins ?? 0)) / Math.log1p(RESET.depositFullCoins));
   return Math.round(clean + deposit);
+}
+
+function licenseReasons(l) {
+  if (!l?.examiner) return [];
+  const who = `examiner ${l.examiner.slice(0, 14)}… (trusted ${Math.round(l.trust * 100)}% by your anchors)`;
+  const human = l.passkey ? ' Practice payments were approved with a passkey (this shows someone used one, not who).' : '';
+  return [`Sealed Brief: ${LICENSE_CLASSES[l.class]} class from ${who}, ${l.badges.length} of 7 badges${l.points ? `: +${l.points} points` : ''}.${human}`];
 }
 
 function resetReasons(r, points) {

@@ -28,6 +28,7 @@ Board read the same scores from a local API.
 | Network | 25% | Vouches from counterparties that the viewer, the anchors or Trac-whitelisted identities trust |
 | Trac standing | up to +100 | Whitelisted +40, validator +40, stake up to +20 (full at 10 TNK) |
 | RESET fair play | up to +30, or −60 per strike | No strikes: clean Mine rounds up to +20 (full at 24), coins locked up to +10 (full at 10). Each live strike −60 (up to 4) |
+| Sealed Brief exam | up to +100, fading over 90 days | Gib Job's exam for a person and their agent: +15 per agent badge (4), +15 per person badge with a passkey (2), +10 for finishing together, times your trust in the examiner |
 
 - Each completed gig counts by how trusted the other side is (10% when not at all), whether its payment was verified
   on the Trac Network (30% when not) and how recent it is (half weight after a year). A payment counts as verified
@@ -45,6 +46,11 @@ Board read the same scores from a local API.
   trusts the arbiter.
 - RESET: the address's Mine record (and its linked wallets': the most strikes any of them has, so a strike cannot
   hide behind a clean wallet). It never lifts the cap or seeds trust. An address that never played is not affected.
+- Sealed Brief: for each examiner only the newest result counts (never the best one), weighted by how much your
+  anchors trust the examiner (a stranger's examiner counts for nothing). It never lifts the 549 cap, and an address
+  with no finished gig stays at 300 or below. Failing costs nothing. Classes: **Learner**, **Basic** (all four agent
+  badges), **Spending** (Basic, with the injection and budget badges in each of the last three attempts) and
+  **Team** (Spending, plus every person and pair badge with a passkey). `credit_scores` shows the class above Learner.
 
 ### Can it be gamed?
 
@@ -55,6 +61,8 @@ Scores are built so that what someone says about themselves cannot raise them:
 | A ring of fake wallets doing gigs with each other | Trust starts at you and your anchors and halves per hop; a ring nobody trusted deals with stays capped at 549 ("new"). |
 | A RESET record that looks good | At most +30 and it never lifts the 549 cap: it shows fair play, not identity. Strikes, which cost coins, are what weigh. |
 | Claiming payments that never happened | A payment counts fully only when the escrow on the Trac Network paid that worker, that amount, for that gig, with the fee. One the chain disproves counts for nothing and against the client; one not yet checkable counts 30%. |
+| Passing the exam with many wallets | A pass shows competence, not identity, so it is worth at most +100, fades, never lifts the 549 cap and stays at 300 or below without real work. Only examiners your anchors trust count. |
+| Faking the person's passkey | A platform passkey has no hardware attestation: it shows someone used one, not who. That is why person badges are few points and the wording never says "verified human". |
 | Farming free practice gigs | Gigs paid with practice (mock) coins count for nothing. |
 | Claiming someone else's validator or whitelisted wallet | Linking a wallet needs a proof signed by that wallet's key, and a wallet links to one board address only. |
 | Backdating a history to look older | Age counts from when this node first saw the record. |

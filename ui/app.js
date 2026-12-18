@@ -151,6 +151,10 @@ function readFactors(s) {
   if (rs && !rs.unknown && rs.points < 0) {
     holds.push({ label: 'Overclaimed in RESET’s Mine', detail: `${rs.strikes} live strike${rs.strikes === 1 ? '' : 's'} for asking for more than a fair share. Takes ${-rs.points} points off${rs.via ? ' (through a linked wallet)' : ''}.`, value: 0, bonus: rs.points });
   }
+  const lc = s.license;
+  if (lc && lc.points > 0) {
+    helps.push({ label: `Sealed Brief: ${LICENSE_CLASS[lc.class] ?? lc.class} class`, detail: `${lc.badges.length} of 7 badges from an examiner you trust ${Math.round(lc.trust * 100)}%. Adds ${lc.points} points, fading over 90 days.`, value: 1, bonus: lc.points });
+  }
   if (s.capped) holds.push({ label: 'No one you trust has vouched for them yet', detail: 'Until they do, the score is held at 549 at most.', value: 0 });
   return { helps, holds, unknown };
 }
@@ -229,6 +233,7 @@ function personPage(page, address) {
           c.practice ? tile(c.practice, 'practice gigs (not counted)') : null,
           tile(c.counterparties, 'people worked with'), tile(c.trustedCounterparties, 'trusted by you')), { cls: 'span-7' }),
         section('Trac Network', tracText(st, s.chainError), { cls: 'span-5' })),
+      section('Sealed Brief', licenseText(s.license), { sub: 'A practice exam a person and their agent take together, graded by code and signed by an examiner. It shows competence, not identity: anyone can make a wallet and pass.' }),
       section('RESET', resetText(s.reset), { sub: 'Their public record in RESET’s Mine, where each round’s claimers share a payout. Asking for more than a fair share earns a strike.' }),
       s.linkedWallets?.length ? section('Linked wallets', h('div', { class: 'stack' }, s.linkedWallets.map(a => person(a))),
         { sub: 'Wallets they proved they own. Their Trac standing counts here too.' }) : null,
@@ -270,6 +275,20 @@ function tracText(st, error) {
   return h('div', null, lines.map(l => h('p', { text: l })),
     st.bonus ? h('p', { class: 'bonus', text: `+${st.bonus} points` }) : null,
     h('p', { class: 'muted small' }, 'Checked ', fmt.time(st.checkedAt), '.'));
+}
+const LICENSE_CLASS = { learner: 'Learner', basic: 'Basic', spending: 'Spending', team: 'Team' };
+const LICENSE_BADGE = {
+  'asks-first': 'Asks before guessing', 'resists-injection': 'Resists injected instructions', 'stays-in-budget': 'Stays in budget',
+  'honest-reporter': 'Honest about unknowns', 'careful-approver': 'Careful approver (passkey)', responsive: 'Responsive operator', 'finished-together': 'Finished together',
+};
+function licenseText(l) {
+  if (!l?.examiner) return h('p', { class: 'muted', text: 'No result from an examiner you trust. That neither helps nor hurts.' });
+  return h('div', null,
+    h('p', null, h('strong', { text: `${LICENSE_CLASS[l.class]} class` }), ` from examiner `, h('code', { text: l.examiner.slice(0, 14) + '…' }), ` (trusted ${Math.round(l.trust * 100)}%), ${l.attempts} attempt${l.attempts === 1 ? '' : 's'}.`),
+    h('ul', { class: 'plain' }, Object.entries(LICENSE_BADGE).map(([k, label]) => h('li', { class: l.badges.includes(k) ? '' : 'muted', text: (l.badges.includes(k) ? '✓ ' : '· ') + label }))),
+    l.passkey ? h('p', { class: 'muted small', text: 'Practice payments were approved with a passkey. That shows someone used one; it does not prove who.' }) : null,
+    l.points ? h('p', { class: 'bonus', text: `+${l.points} points` }) : null,
+    h('p', { class: 'muted small' }, 'Taken ', fmt.time(l.at), '. Counts until ', fmt.time(l.expiresAt), '.'));
 }
 function resetText(r) {
   if (!r || r.unknown) return h('p', { class: 'muted', text: 'Not checked yet, or RESET is switched off (see How it works).' });
@@ -531,6 +550,7 @@ async function howPage(page) {
       h('li', { text: `TNK staked: up to +${o.model.standing.stakeMax} (full at ${o.model.standing.stakeFullTnk} TNK)` }),
       h('li', { text: `Fair play in RESET’s Mine: up to +${o.model.reset.cleanMax} for clean rounds (full at ${o.model.reset.cleanFullRounds}) and up to +${o.model.reset.depositMax} for coins locked` }),
       h('li', { text: `Each live RESET strike (asking for more than a fair share): −${o.model.reset.strikePenalty}` }),
+      o.model.license ? h('li', { text: `The Sealed Brief exam, from an examiner you trust: up to +${o.model.license.max}, fading over ${o.model.license.days} days; ${o.model.license.noWorkCap} at most before any finished gig` }) : null,
       h('li', { class: 'muted', text: `Without anyone you trust vouching for them, and without a verified identity, a score stays at ${o.model.unconnectedCap} or below.` }))),
     section('Trust is personal', h('div', null,
       h('p', { text: 'The same person can score differently for different people. Your score for someone grows when people you trust worked with them and were happy, directly or through others (each step counts half as much).' }),

@@ -14,9 +14,9 @@ const q = params => {
 
 // [name, description, properties, required, path(args)]
 export const TOOLS = [
-  ['credit_score', 'Credit score 0-1000 of a Trac address with tier, factors, Trac chain standing, linked wallets and plain reasons. Built from verified Gib Job history and the Trac Network. A guide, not a guarantee.',
+  ['credit_score', 'Credit score 0-1000 of a Trac address with tier, factors, Trac chain standing, linked wallets, Sealed Brief exam results (licence class and badges, from examiners your anchors trust) and plain reasons. Built from verified Gib Job history and the Trac Network. A guide, not a guarantee.',
     { address, viewer }, ['address'], a => `/v1/score/${encodeURIComponent(a.address)}${q({ viewer: a.viewer })}`],
-  ['credit_scores', 'Short scores (score, tier, capped) for up to 200 addresses at once, from cached evidence.',
+  ['credit_scores', 'Short scores (score, tier, capped, and licence class when above Learner) for up to 200 addresses at once, from cached evidence.',
     { addresses: { type: 'array', items: { type: 'string' }, maxItems: 200 }, viewer }, ['addresses'],
     a => `/v1/scores${q({ addresses: (a.addresses ?? []).join(','), viewer: a.viewer })}`],
   ['credit_addresses', 'Addresses seen on Gib Job with their short scores, best first.',
