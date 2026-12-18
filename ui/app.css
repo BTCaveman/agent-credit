@@ -77,7 +77,8 @@
   color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); white-space: nowrap; }
 .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
 .pill small { font-weight: 500; }
-[data-theme="evening"] .pill { color: color-mix(in srgb, var(--c) 70%, white); }
+[data-theme="evening"] .pill, [data-theme="contrast"] .pill { color: color-mix(in srgb, var(--c) 70%, white); }
+[data-theme="linen"] .pill, [data-theme="sage"] .pill { color: color-mix(in srgb, var(--c) 72%, black); }
 
 /* 0–1000 scale */
 .scale { display: grid; gap: 6px; }
@@ -141,7 +142,7 @@ label.inline { display: inline-flex; gap: 6px; align-items: center; color: var(-
 
 /* What helps / holds back */
 .factors { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-.factors li { display: grid; grid-template-columns: 28px 1fr 90px; gap: 12px; align-items: center; }
+.factors li { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: center; }
 .factors li > div { display: grid; gap: 2px; }
 .factors .mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-weight: 800; font-size: .9rem; }
 .factors.helps .mark { background: var(--ok-soft); color: var(--ok); }
@@ -221,7 +222,7 @@ details.why[open] summary { margin-bottom: 12px; }
 }
 @media (max-width: 640px) {
   .factors li { grid-template-columns: 28px 1fr; }
-  .factors .meter { grid-column: 2; }
+  .factors .meter-wrap { grid-column: 2; }
   .filters input[type=search] { min-width: 0; width: 100%; }
   .person-head .display { font-size: 1.6rem; }
   [data-app="credit"] .top h1 { font-size: 1.5rem; }
@@ -231,3 +232,19 @@ details.why[open] summary { margin-bottom: 12px; }
 
 .stars { color: var(--warn); letter-spacing: 1px; white-space: nowrap; }
 [data-app="credit"] .panel svg.spark { width: 100%; height: auto; }
+/* 0.8.1 review fixes */
+.health li.idle i { background: var(--ink-3); }
+.health li a { margin-left: 2px; }
+.meter-wrap { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.meter-wrap small { color: var(--ink-3); font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: right; }
+.hero-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seen-by { margin: 10px 0 0; }
+.steps { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 12px; }
+.steps li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; }
+.steps li > div { display: flex; flex-direction: column; gap: 2px; }
+.steps .tick { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--line-2, var(--ink-3)); display: grid; place-items: center; font-size: .72rem; font-weight: 700; margin-top: 1px; }
+.steps li.done .tick { background: var(--ok); border-color: var(--ok); color: var(--bg, #fff); }
+.steps li.done strong { color: var(--ink-2); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-3) 60%, transparent); }
+/* Home cards in a row share one height and line up with the row above */
+[data-app="credit"] .grid { align-items: stretch; }
+.meter-wrap .meter { width: 80px; }
